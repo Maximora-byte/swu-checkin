@@ -79,11 +79,53 @@ class StudentProfile:
 
 
 @dataclass(frozen=True)
+class DormitoryAddress:
+    building: str
+    room: str
+
+
+@dataclass(frozen=True)
 class DormitoryInfo:
     latitude: float
     longitude: float
     building: str
     room: str
+
+    @classmethod
+    def extract_address_for_map_fallback(cls, payload: object) -> DormitoryAddress | None:
+        """Extract building/room only when coordinates are absent (not ambiguous)."""
+
+        try:
+            root = _mapping(payload, label="dormitory response")
+            data = _mapping(root.get("data"), label="dormitory data")
+            columns = _sequence(data.get("columnList"), label="dormitory columns")
+        except ApiSchemaError:
+            return None
+
+        location_candidates = 0
+        building: object = None
+        room: object = None
+        for raw_item in columns:
+            if not isinstance(raw_item, dict) or not all(isinstance(key, str) for key in raw_item):
+                continue
+            item = cast("Mapping[str, object]", raw_item)
+            prop = item.get("prop")
+            if prop == "qddz" or ("prop" not in item and CURRENT_LOCATION_FIELDS.issubset(item)):
+                location_candidates += 1
+            elif prop == "qsqddd":
+                building = item.get("value")
+            elif prop == "qdbj":
+                room = item.get("value")
+
+        if location_candidates != 0:
+            return None
+        try:
+            return DormitoryAddress(
+                building=_required_text(building, label="dormitory building"),
+                room=_required_text(room, label="dormitory room"),
+            )
+        except ApiSchemaError:
+            return None
 
     @classmethod
     def from_response(cls, payload: object) -> DormitoryInfo:

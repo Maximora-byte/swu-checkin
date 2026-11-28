@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import cast
 
 import requests
 
 from ._compat import deprecated
-from .api_models import ApiSchemaError, DormitoryInfo, LeaveRecords, StudentProfile, Transition
+from .api_models import ApiSchemaError, DormitoryInfo, DormitorySchemaError, LeaveRecords, StudentProfile, Transition
+from .geocoding import Coordinates, resolve_dormitory_coordinates
 from .status import VacationStatus
 
 USER_INFO_URL = "https://of.swu.edu.cn/gateway/fighter-middle/api/auth/user"
@@ -27,12 +29,20 @@ class SessionExpiredError(requests.RequestException):
 class SwuClient:
     """Small authenticated HTTP client with no check-in policy decisions."""
 
-    def __init__(self, token: str, timeout: int = 10, *, session: requests.Session | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        timeout: int = 10,
+        *,
+        session: requests.Session | None = None,
+        coordinate_resolver: Callable[[str, int], Coordinates] | None = None,
+    ) -> None:
         if not isinstance(token, str) or not token:
             raise ValueError("token is required")
         self._token = token
         self.timeout = timeout
         self._session = session or requests.Session()
+        self._coordinate_resolver = coordinate_resolver or resolve_dormitory_coordinates
 
     def _headers(self, *, json_content: bool = False) -> dict[str, str]:
         headers = {"fighter-auth-token": self._token}
@@ -98,7 +108,20 @@ class SwuClient:
         return self._json_object(response, label="dormitory")
 
     def get_dormitory_info(self) -> DormitoryInfo:
-        return DormitoryInfo.from_response(self._dormitory_payload())
+        payload = self._dormitory_payload()
+        try:
+            return DormitoryInfo.from_response(payload)
+        except DormitorySchemaError:
+            address = DormitoryInfo.extract_address_for_map_fallback(payload)
+            if address is None:
+                raise
+            coords = self._coordinate_resolver(address.building, self.timeout)
+            return DormitoryInfo(
+                latitude=coords.latitude,
+                longitude=coords.longitude,
+                building=address.building,
+                room=address.room,
+            )
 
     @deprecated("SwuClient.get_dormitory_info")
     def get_dormitory(self) -> dict[str, object]:
