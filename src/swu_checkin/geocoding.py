@@ -30,7 +30,7 @@ def _user_agent() -> str:
     try:
         pkg_version = version("swu-checkin")
     except PackageNotFoundError:
-        pkg_version = "2.3.1"
+        pkg_version = "2.4.0"
     return f"swu-checkin/{pkg_version}"
 
 
