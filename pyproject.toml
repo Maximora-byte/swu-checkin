@@ -85,6 +85,7 @@ module = [
     "swu_checkin.api_models",
     "swu_checkin.auth",
     "swu_checkin.client",
+    "swu_checkin.geocoding",
     "swu_checkin.login",
     "swu_checkin.service",
     "swu_checkin.token_store",
