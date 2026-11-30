@@ -20,8 +20,8 @@ else:
 
 APP_ID = "io.github.maximorabyte.swucheckin"
 ROOT = Path(__file__).resolve().parents[2]
-VERSION_NAME = "1.1.3"
-VERSION_CODE = 9
+VERSION_NAME = "1.1.4"
+VERSION_CODE = 10
 
 
 def verify_elf(data: bytes) -> None:
@@ -107,7 +107,7 @@ def verify(args: argparse.Namespace) -> dict:
             provenance.get("source_commit") != commit
             or provenance.get("source_tree") != tree
             or provenance.get("source_dirty") is not False
-            or provenance.get("project_version") != "2.4.0"
+            or provenance.get("project_version") != "2.4.1"
             or provenance.get("android_version") != VERSION_NAME
             or provenance.get("android_version_code") != VERSION_CODE
             or provenance.get("developer") != "MatchAll"
