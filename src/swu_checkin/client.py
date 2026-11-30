@@ -10,6 +10,7 @@ import requests
 
 from ._compat import deprecated
 from .api_models import ApiSchemaError, DormitoryInfo, DormitorySchemaError, LeaveRecords, StudentProfile, Transition
+from .coordinate_history import CoordinateHistoryStore, CoordinateHistoryStoreProtocol
 from .geocoding import Coordinates, resolve_dormitory_coordinates
 from .status import VacationStatus
 
@@ -36,6 +37,7 @@ class SwuClient:
         *,
         session: requests.Session | None = None,
         coordinate_resolver: Callable[[str, int], Coordinates] | None = None,
+        coordinate_history: CoordinateHistoryStoreProtocol | None = None,
     ) -> None:
         if not isinstance(token, str) or not token:
             raise ValueError("token is required")
@@ -43,6 +45,7 @@ class SwuClient:
         self.timeout = timeout
         self._session = session or requests.Session()
         self._coordinate_resolver = coordinate_resolver or resolve_dormitory_coordinates
+        self._coordinate_history: CoordinateHistoryStoreProtocol = coordinate_history or CoordinateHistoryStore()
 
     def _headers(self, *, json_content: bool = False) -> dict[str, str]:
         headers = {"fighter-auth-token": self._token}
@@ -107,21 +110,55 @@ class SwuClient:
         )
         return self._json_object(response, label="dormitory")
 
+    def _record_coordinate_history(self, building: str, coordinates: Coordinates, *, source: str) -> None:
+        try:
+            self._coordinate_history.record(building, coordinates, source=source)
+        except (OSError, ValueError):
+            pass
+
+    def _load_coordinate_history(self, building: str) -> Coordinates | None:
+        try:
+            return self._coordinate_history.load_latest(building)
+        except (OSError, ValueError):
+            return None
+
     def get_dormitory_info(self) -> DormitoryInfo:
         payload = self._dormitory_payload()
         try:
-            return DormitoryInfo.from_response(payload)
+            info = DormitoryInfo.from_response(payload)
         except DormitorySchemaError:
             address = DormitoryInfo.extract_address_for_map_fallback(payload)
             if address is None:
                 raise
-            coords = self._coordinate_resolver(address.building, self.timeout)
+            try:
+                coords = self._coordinate_resolver(address.building, self.timeout)
+            except (DormitorySchemaError, requests.RequestException) as map_error:
+                hist_coords = self._load_coordinate_history(address.building)
+                if hist_coords is None:
+                    raise DormitorySchemaError(
+                        "dormitory coordinates could not be resolved from map or history fallback"
+                    ) from map_error
+                self._record_coordinate_history(address.building, hist_coords, source="history")
+                return DormitoryInfo(
+                    latitude=hist_coords.latitude,
+                    longitude=hist_coords.longitude,
+                    building=address.building,
+                    room=address.room,
+                )
+            self._record_coordinate_history(address.building, coords, source="map")
             return DormitoryInfo(
                 latitude=coords.latitude,
                 longitude=coords.longitude,
                 building=address.building,
                 room=address.room,
             )
+
+        self._record_coordinate_history(
+            info.building,
+            Coordinates(latitude=info.latitude, longitude=info.longitude),
+            source="school",
+        )
+        return info
 
     @deprecated("SwuClient.get_dormitory_info")
     def get_dormitory(self) -> dict[str, object]:
