@@ -37,7 +37,7 @@ def _load_script() -> ModuleType:
 def test_validate_notify_config(tmp_path: Path, content: str, valid: bool) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text(content, encoding="utf-8")
+    notify_file.write_text(content + "\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n", encoding="utf-8")
 
     assert module._validate_notify_config(notify_file) is valid
 
@@ -45,7 +45,9 @@ def test_validate_notify_config(tmp_path: Path, content: str, valid: bool) -> No
 def test_validate_notify_config_fails_closed_on_read_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text('SWUDK_NOTIFY_TARGET="valid-target"\n', encoding="utf-8")
+    notify_file.write_text(
+        'SWUDK_NOTIFY_TARGET="valid-target"\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n', encoding="utf-8"
+    )
     original_read_text = Path.read_text
 
     def deny_notify_file(path: Path, *args, **kwargs) -> str:
@@ -63,7 +65,9 @@ def test_main_keeps_notify_timer_disabled_on_read_error(
 ) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text('SWUDK_NOTIFY_TARGET="valid-target"\n', encoding="utf-8")
+    notify_file.write_text(
+        'SWUDK_NOTIFY_TARGET="valid-target"\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n', encoding="utf-8"
+    )
     run = _prepare_successful_setup(monkeypatch, module, notify_file)
     original_read_text = Path.read_text
 
@@ -101,7 +105,7 @@ def test_invalid_notify_config_disables_previously_enabled_notify_timer(
 ) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text(content, encoding="utf-8")
+    notify_file.write_text(content + "\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n", encoding="utf-8")
     run = _prepare_successful_setup(monkeypatch, module, notify_file)
 
     assert module.main([]) == 0
@@ -145,7 +149,7 @@ def test_main_enables_both_timers_for_valid_notify_target(
 ) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text(content, encoding="utf-8")
+    notify_file.write_text(content + "\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n", encoding="utf-8")
     run = _prepare_successful_setup(monkeypatch, module, notify_file)
 
     assert module.main([]) == 0
@@ -158,7 +162,9 @@ def test_main_enables_both_timers_for_valid_notify_target(
 def test_sync_notify_mode_never_reads_or_writes_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text('SWUDK_NOTIFY_TARGET="valid-target"\n', encoding="utf-8")
+    notify_file.write_text(
+        'SWUDK_NOTIFY_TARGET="valid-target"\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n', encoding="utf-8"
+    )
     run = _prepare_timer_sync(monkeypatch, module, notify_file)
     input_prompt = Mock(side_effect=AssertionError("credential prompt must not run"))
     password_prompt = Mock(side_effect=AssertionError("password prompt must not run"))
@@ -196,7 +202,7 @@ def test_sync_notify_mode_disables_timer_for_missing_or_invalid_config(
     module = _load_script()
     notify_file = tmp_path / "notify.env"
     if content is not None:
-        notify_file.write_text(content, encoding="utf-8")
+        notify_file.write_text(content + "\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n", encoding="utf-8")
     run = _prepare_timer_sync(monkeypatch, module, notify_file)
 
     assert module.main(["--sync-notify"]) == 0
@@ -213,7 +219,9 @@ def test_sync_notify_mode_disables_timer_when_config_is_unreadable(
 ) -> None:
     module = _load_script()
     notify_file = tmp_path / "notify.env"
-    notify_file.write_text('SWUDK_NOTIFY_TARGET="valid-target"\n', encoding="utf-8")
+    notify_file.write_text(
+        'SWUDK_NOTIFY_TARGET="valid-target"\nSWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic\n', encoding="utf-8"
+    )
     run = _prepare_timer_sync(monkeypatch, module, notify_file)
     original_read_text = Path.read_text
 
@@ -276,3 +284,12 @@ def _prepare_successful_setup(monkeypatch: pytest.MonkeyPatch, module: ModuleTyp
     monkeypatch.setattr(module.getpass, "getpass", lambda _prompt: next(passwords))
     monkeypatch.setattr(module, "_write_credentials", Mock())
     return run
+
+
+def test_legacy_target_only_telegram_config_requires_token(tmp_path: Path) -> None:
+    module = _load_script()
+    config = tmp_path / "notify.env"
+    config.write_text("SWUDK_NOTIFY_TARGET=12345\n", encoding="utf-8")
+    assert not module._validate_notify_config(config)
+    config.write_text("SWUDK_NOTIFY_CHANNEL=email\nSWUDK_NOTIFY_TARGET=user@example.invalid\n", encoding="utf-8")
+    assert module._validate_notify_config(config)

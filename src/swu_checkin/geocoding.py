@@ -19,7 +19,6 @@ NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 
 _CN_DIGITS = "零一二三四五六七八九"
 _CN_DIGIT_MAP = {ch: idx for idx, ch in enumerate(_CN_DIGITS)}
-_CAMPUS_PREFIX_PATTERN = re.compile(r"^.*(?:西南大学(?:荣昌校区|北碚校区)?|荣昌校区|北碚校区|天生路\d*号)")
 _DORM_PATTERN = re.compile(r"([\u4e00-\u9fff]{1,3}园)(\d+|[零一二三四五六七八九十百]+)(舍|栋|号|楼)?")
 
 _GCJ_A = 6378245.0
@@ -139,6 +138,12 @@ def _chinese_to_int(text: str) -> int | None:
     return None
 
 
+def _building_name(label: str, bounds: CampusBounds) -> str:
+    name = re.sub(r"\s+", "", label)
+    name = re.sub(rf"^(?:重庆市?)?(?:{bounds.district}区?)?(?:天生路\d+号)?", "", name)
+    return re.sub(rf"^(?:西南大学)?(?:[（(]?{bounds.district}校区[）)]?)?", "", name)
+
+
 def build_dormitory_queries(building: str) -> tuple[list[str], CampusBounds, tuple[str, ...]]:
     """Build prioritized geocoding queries, campus bounds, and exact dorm tokens."""
 
@@ -147,13 +152,13 @@ def build_dormitory_queries(building: str) -> tuple[list[str], CampusBounds, tup
     queries: list[str] = []
     tokens: list[str] = []
 
-    dorm_candidate = _CAMPUS_PREFIX_PATTERN.sub("", cleaned)
-    match = _DORM_PATTERN.search(dorm_candidate) or _DORM_PATTERN.search(cleaned)
+    dorm_candidate = _building_name(cleaned, bounds)
+    match = _DORM_PATTERN.fullmatch(dorm_candidate)
     if match:
         yuan, num_token, suffix = match.group(1), match.group(2), match.group(3) or ""
         number: int | None
         if num_token.isdigit():
-            number = int(num_token)
+            number = int(num_token) if len(num_token) <= 2 else None
         else:
             number = _chinese_to_int(num_token)
 
@@ -175,45 +180,34 @@ def build_dormitory_queries(building: str) -> tuple[list[str], CampusBounds, tup
     return deduped_queries, bounds, deduped_tokens
 
 
-def _distance_meters(a: Coordinates, b: Coordinates) -> float:
-    lat_m = (a.latitude - b.latitude) * 111_000.0
-    lon_m = (a.longitude - b.longitude) * 111_000.0 * math.cos(math.radians((a.latitude + b.latitude) / 2.0))
-    return math.hypot(lat_m, lon_m)
-
-
 def _select_nominatim_candidate(
     items: Sequence[object],
     bounds: CampusBounds,
     tokens: tuple[str, ...],
 ) -> Coordinates | None:
-    valid: list[tuple[Coordinates, str]] = []
+    matches: set[Coordinates] = set()
     for raw_item in items:
         if not isinstance(raw_item, dict):
             continue
         item = cast("Mapping[str, object]", raw_item)
+        category, kind = item.get("category"), item.get("type")
+        if category != "building" and (category, kind) != ("amenity", "student_accommodation"):
+            continue
+        display = item.get("display_name")
+        other = BEIBEI_CAMPUS if bounds == RONGCHANG_CAMPUS else RONGCHANG_CAMPUS
+        if isinstance(display, str) and other.district in display:
+            continue
+        label = item.get("name") or (display.split(",")[0] if isinstance(display, str) else "")
+        if not isinstance(label, str) or _building_name(label, bounds) not in tokens:
+            continue
         try:
             lat = parse_coordinate(item.get("lat"), name="latitude", minimum=-90, maximum=90)
             lon = parse_coordinate(item.get("lon"), name="longitude", minimum=-180, maximum=180)
         except ApiSchemaError:
             continue
-        if not bounds.contains(lat, lon):
-            continue
-        label = f"{item.get('name') or ''} {item.get('display_name') or ''}"
-        valid.append((Coordinates(latitude=lat, longitude=lon), label))
-
-    if not valid:
-        return None
-    if len(valid) == 1:
-        return valid[0][0]
-
-    if tokens:
-        matched = [coord for coord, label in valid if any(token in label for token in tokens)]
-        if len(matched) == 1:
-            return matched[0]
-        if len(matched) > 1 and all(_distance_meters(matched[0], other) <= 150.0 for other in matched[1:]):
-            return matched[0]
-
-    return None
+        if bounds.contains(lat, lon):
+            matches.add(Coordinates(latitude=lat, longitude=lon))
+    return matches.pop() if len(matches) == 1 else None
 
 
 def _resolve_via_amap(
@@ -222,6 +216,7 @@ def _resolve_via_amap(
     timeout: int,
     session: requests.Session,
     api_key: str,
+    tokens: tuple[str, ...],
 ) -> Coordinates | None:
     try:
         response = session.get(
@@ -242,21 +237,27 @@ def _resolve_via_amap(
     geocodes = payload.get("geocodes")
     if not isinstance(geocodes, list) or not geocodes:
         return None
-    first = geocodes[0]
-    if not isinstance(first, dict):
-        return None
-    location = first.get("location")
-    if not isinstance(location, str) or "," not in location:
-        return None
-    lon_str, lat_str = location.split(",", 1)
-    try:
-        lat = parse_coordinate(lat_str.strip(), name="latitude", minimum=-90, maximum=90)
-        lon = parse_coordinate(lon_str.strip(), name="longitude", minimum=-180, maximum=180)
-    except ApiSchemaError:
-        return None
-    if not bounds.contains(lat, lon):
-        return None
-    return Coordinates(latitude=lat, longitude=lon)
+    matches: set[Coordinates] = set()
+    for item in geocodes:
+        if not isinstance(item, dict) or item.get("level") not in ("兴趣点", "门牌号"):
+            continue
+        label = item.get("formatted_address")
+        if item.get("district") != bounds.district + "区" or not isinstance(label, str):
+            continue
+        if _building_name(label, bounds) not in tokens:
+            continue
+        location = item.get("location")
+        if not isinstance(location, str) or "," not in location:
+            continue
+        lon_str, lat_str = location.split(",", 1)
+        try:
+            lat = parse_coordinate(lat_str.strip(), name="latitude", minimum=-90, maximum=90)
+            lon = parse_coordinate(lon_str.strip(), name="longitude", minimum=-180, maximum=180)
+        except ApiSchemaError:
+            continue
+        if bounds.contains(lat, lon):
+            matches.add(Coordinates(latitude=lat, longitude=lon))
+    return matches.pop() if len(matches) == 1 else None
 
 
 def _resolve_via_nominatim(
@@ -294,7 +295,9 @@ def _resolve_via_nominatim(
             continue
         selected = _select_nominatim_candidate(payload, bounds, tokens)
         if selected is not None:
-            return wgs84_to_gcj02(selected.latitude, selected.longitude)
+            converted = wgs84_to_gcj02(selected.latitude, selected.longitude)
+            if bounds.contains(converted.latitude, converted.longitude):
+                return converted
     return None
 
 
@@ -312,11 +315,13 @@ def resolve_dormitory_coordinates(
         raise DormitorySchemaError("dormitory coordinates could not be resolved from map fallback")
 
     queries, bounds, tokens = build_dormitory_queries(cleaned)
+    if not tokens:
+        raise DormitorySchemaError("dormitory coordinates could not be resolved from map fallback")
     http_session = session or requests.Session()
     resolved_key = (amap_api_key if amap_api_key is not None else os.environ.get("SWUDK_AMAP_KEY", "")).strip()
 
     if resolved_key:
-        amap_coords = _resolve_via_amap(cleaned, bounds, timeout, http_session, resolved_key)
+        amap_coords = _resolve_via_amap(cleaned, bounds, timeout, http_session, resolved_key, tokens)
         if amap_coords is not None:
             return amap_coords
 

@@ -7,7 +7,9 @@ macOS 手动桌面预览请参见 [macOS 指南](docs/macos-desktop.md)，Androi
 > [!IMPORTANT]
 > 只使用 [Maximora-byte/swu-checkin](https://github.com/Maximora-byte/swu-checkin) 同一稳定 tag 的代码、文档、`uv.lock` 和 units。不要混用上游、第三方 fork 或不同版本的文件。
 
-启用自动任务表示允许以后按时正式提交，不会每次再确认。程序使用学校记录的寝室坐标，不测量本人实际 GPS、不能证明本人在寝；仅在能确保每次运行都符合学校规则时启用，不符合时提前停用。
+启用自动任务表示允许以后按时正式提交，不会每次再确认。程序优先使用学校提供的寝室坐标。学校只返回地址时，程序按校区和楼栋匹配地图结果，或使用此前验证的坐标；这些来源均不能证明本人实际位置。仅在能确保每次运行都符合学校规则时启用，不符合时提前停用。
+
+升级后，旧坐标缓存只保留来源为学校的记录。旧版地图与派生历史记录需要重新匹配；无法确认楼栋时，本次签到会停止。
 
 ## 部署模型
 
@@ -56,10 +58,10 @@ sudo env UV_PYTHON_INSTALL_DIR=/opt/swu-checkin-python \
 
 ## 2. 安装稳定 release
 
-以下示例固定使用稳定发行系列 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)，实际公开状态以发布页为准。部署前先在发布页核对实际 tag、资产与限制，并使用该 tag 的完整代码、文档、锁文件与 units。版本相同不代表某台服务器已经升级；构建与离线检查也不能替代部署后的只读 probe。升级已有实例时先按下文停用调度、等待现有任务结束，勿直接重复执行首次安装命令。版本范围见 [发行说明](docs/releases/v2.4.1.md)。
+本文描述包含安全修复的版本。部署前，从发布页选择包含 `deploy/verify-installed-version.py` 和新通知单元的稳定标签，并将标签名写入 shell 变量 `release_tag`。升级已有实例时先按下文停用调度并等待现有任务结束。仍部署 v2.4.1 的机器应使用该标签随附的指南。[v2.4.1 部署指南](https://github.com/Maximora-byte/swu-checkin/blob/v2.4.1/DEPLOYMENT.md)
 
 ```bash
-release_tag=v2.4.1
+: "${release_tag:?请先设置已核对的稳定发行标签}"
 release_dir="/opt/swu-checkin-releases/$release_tag"
 
 sudo git clone --branch "$release_tag" --depth 1 \
@@ -70,6 +72,9 @@ sudo env UV_PROJECT_ENVIRONMENT="$release_dir/.venv" \
   --python 3.13 --managed-python
 sudo chown -R root:root "$release_dir"
 sudo chmod -R u=rwX,go=rX "$release_dir" /opt/swu-checkin-python
+# 切换前校验入口所用环境中的发行元数据和实际导入版本；任一不符就停止。
+sudo -u swu-checkin "$release_dir/.venv/bin/python" -I \
+  "$release_dir/deploy/verify-installed-version.py" "$release_tag" || exit 1
 sudo -u swu-checkin "$release_dir/.venv/bin/swu-checkin" --help
 sudo ln -sfn "$release_dir" /opt/swu-checkin.next
 sudo mv -Tf /opt/swu-checkin.next /opt/swu-checkin
@@ -108,44 +113,33 @@ sudo swu-checkin-set-credentials
 
 ## 5. 可选 Telegram 汇总
 
-Telegram 通知依赖 `/usr/bin/openclaw`，以及 root 账号下已经可用的 Telegram 通道（默认 account 为 `default`）。目标只写在 root-only 文件：
+以下适用于包含通知隔离修复的版本。Telegram 直接通过 HTTPS 调用 Bot API。将机器人 token 和目标 chat ID 配置在 `0600 root:root` 的 `/etc/swu-checkin/notify.env`。旧 OpenClaw 用户可沿用同一个机器人和会话，需把该机器人的 token 放入新配置，将目标改为 Telegram 原生 chat ID 或支持的频道用户名。OpenClaw 配置别名和 topic 路由不会自动迁移。
+
+首次配置时从示例创建文件。升级时直接编辑现有文件，保留原有邮件或超时设置。
 
 ```bash
+# 仅首次安装执行
 sudo install -m 0600 -o root -g root \
   /opt/swu-checkin/deploy/notify.env.example /etc/swu-checkin/notify.env
 sudoedit /etc/swu-checkin/notify.env
 sudo swu-checkin-set-credentials --sync-notify
 ```
 
-必须先替换示例中的 `your-telegram-chat-id`。不要直接 `enable` notifier timer。`--sync-notify` 仅检查环境文件语法与 `SWUDK_NOTIFY_TARGET` 非空；缺失或无效会禁用 timer，但它不会核实收件人、登录状态或实际送达，示例占位符也会通过非空检查。
+| 变量 | 用途 |
+| --- | --- |
+| `SWUDK_NOTIFY_CHANNEL` | 默认 `telegram`，也支持 `email` |
+| `SWUDK_NOTIFY_TARGET` | Telegram 原生会话目标或收件邮箱 |
+| `SWUDK_TELEGRAM_BOT_TOKEN` | Telegram 必填。直接发送需要此 token，仅在 root 私有配置中输入 |
+| `SWUDK_STATE_DIR` | 读取签到状态，默认 `/var/lib/swu-checkin` |
+| `SWUDK_NOTIFY_STATE_DIR` | 专属投递记录目录，默认 `/var/lib/swu-checkin-notify`。手动测试请选择由当前用户独占的独立目录，并确保其上级目录不允许其他用户替换目录项 |
+| `SWUDK_NOTIFY_DRY_RUN` | 设置为 `1` 时校验配置，不联网、不创建投递标记 |
+| `SWUDK_NOTIFY_SEND_TIMEOUT` | 发送子进程总时限，默认 120 秒，可设为 30–180 秒 |
 
-通知服务以 `root:swu-checkin` 运行，以读取 root 的 OpenClaw 配置并通过组权限读取状态；unit 清空 capabilities、启用 `NoNewPrivileges` 并限制可写路径。不要把主签到或 probe 服务改成 root，或放宽凭据/状态目录权限来修复通知。
+部署时安装同一版本的 Python 包、凭据录入器和通知 unit 后执行 `sudo systemctl daemon-reload`。新版 unit 使用独立的 systemd 动态用户，从签到组只读访问 `status.json`，专属状态目录为 `0700`。发送进程通过环境读取收件目标和固定模板正文。SMTP 配置示例见 [notify.env.example](deploy/notify.env.example)。
 
-### 通知入口与历史核对基线
+**升级当天的去重。** 切换前先停用旧通知 timer，等已启动的通知服务退出，保留旧状态目录中的原始标记。新版在首次正式运行时检查上海日期下两个渠道的旧 attempt 和完成标记，仅检查目录项是否存在，并将可能已发送的渠道记为隔离。迁移完成后只信任专属目录中的标记。若旧记录已丢失且当天可能已发送，等到下一个上海日再启用新版 timer。降级到旧版时也应等到下一天，以免旧版看不到新版记录。按上述步骤修改配置后运行 `sudo swu-checkin-set-credentials --sync-notify` 恢复调度。此检查不联系 Telegram。
 
-以下为历史记录，不是当前实现的行为说明。记录 2026-10-16 对 Python 2.1.1 源码 `main@6ea33233f939f7367152e5a8570e0dcf2466423c` 的静态核对。之后的修复状态与具体行为应以实际使用的 commit 为准；版本字符串本身不证明某项修复已包含。
-
-`swu-checkin-notify` 使用环境变量配置，没有 `--target`、`--dry-run` 等应用自身参数；不要把它当作 OpenClaw CLI 直接传参。
-
-| 变量 | 默认值 | 含义 |
-| --- | --- | --- |
-| `SWUDK_STATE_DIR` | `/var/lib/swu-checkin` | 读取 `status.json`，并写入当天通知标记的目录 |
-| `SWUDK_NOTIFY_TARGET` | 无，必填 | OpenClaw 目标；仅非空检查不证明收件人正确 |
-| `SWUDK_NOTIFY_CHANNEL` | `telegram` | 传给 OpenClaw 的通道 |
-| `SWUDK_NOTIFY_ACCOUNT` | `default` | 传给 OpenClaw 的账号 |
-| `SWUDK_NOTIFY_DRY_RUN` | 关闭 | 恰为 `1` 时追加 OpenClaw `--dry-run`；该基线实现仍可能写当天标记 |
-
-在上述核对基线中，发送器以 OpenClaw 进程退出码 `0` 判成功，不解析其 JSON 为平台送达回执。非零退出或 60 秒应用超时返回 `1`，缺少目标返回 `2`；已有当天标记则直接退出 `0`。发送后失败或超时仍可能已送达，不能据此自动补发。超时也不保证清理完整后代进程树。
-
-截至 2026-10-16，[Issue #56](https://github.com/Maximora-byte/swu-checkin/issues/56) 的通知失败原因仍未定位；增加安全诊断与进程组清理的 [PR #57](https://github.com/Maximora-byte/swu-checkin/pull/57) 仍是未合并。后续请以该 PR 的合并状态和所用 commit 为准；合并不代表生产实例已部署。排查见 [通知与送达不确定性](docs/troubleshooting.md#telegram-通知未到或超时)。
-
-### 当前通知汇总与送达边界
-
-以下隔离记录与 cgroup 生命周期保护要求使用包含 PR #57 的源码 commit，并同时安装该 commit 的通知 unit；旧 `v2.1.1` tag 不包含这些后续修复；本文 `v2.4.1` 安装示例已包含。不要仅按版本字符串判断保护已生效。
-
-通知按上海日期汇总已有运行记录：当天任一条状态 1/2 优先报告成功；否则有状态 5 时报告请假；否则报告最后失败，缺失或过期状态也会发出提醒。启动 CLI **之前**以排他创建方式写入 `notify-attempt-YYYY-MM-DD`（`0600`，内容为 `delivery_unverified`，文件 flush/fsync）；它是保守的防重发隔离记录，不是送达回执。存在该记录时，即使为空、上次启动失败或进程中断，也拒绝再次发送并退出 `1`；状态不可写则不启动 CLI。OpenClaw 命令返回 0 后仍按既有契约写入 `notified-YYYY-MM-DD`（`0600`），已有该完成标记则跳过并退出 `0`；它只表示 CLI 曾正常退出，不代表平台送达或收件人已读。失败或超时不写成功标记，保留 attempt。手动提前运行会占用当天通知机会；`SWUDK_NOTIFY_DRY_RUN=1` 沿用既有成功标记语义，也会创建 attempt，不应在正式状态目录中试发。没有自动过期或重试；只有经授权且核实收件端后才可人工处理 attempt，不能通过删除记录盲目补发。此机制不追溯拦截升级前没有 attempt 的历史调用，也不承诺跨文件系统故障/掉电的 exactly-once 送达。
-
-发送失败诊断与进程清理边界见 [Telegram 汇总排障](docs/troubleshooting.md#telegram-汇总失败或超时)：启动后的非零退出/超时保守视为送达未知，不自动重试；CLI 原始输出不进入日志。应用内 POSIX 清理仍只覆盖原进程组，**应用返回不是整树生命周期完成**。此版本通知 unit 明确设置 `KillMode=control-group`、`TimeoutStopSec=3`、`SendSIGKILL=yes`；oneshot 主程序退出后，systemd 在短 stop 预算内清理所有 remaining workers，包括普通 detached/setsid 后代，再完成 unit。保留 60 秒发送预算与 `TimeoutStartSec=90` 服务启动上限，不放宽沙箱、不委托 cgroup、不默认调用 root systemd-run。需要同时安装新版 unit；独立 Python、非 systemd 或旧 unit 仅保留组/子进程兼容路径，绝不宣称整树保证。保证限于不能特权迁移出本 cgroup 的可信 CLI；不是对恶意 root 代码的安全隔离承诺。必须等待完整服务 job、核对终态与 cgroup 已空，不能仅以 marker 或 CLI exit 0 判定。合成真实 systemd 验收见 `tests/test_notify_service_lifecycle.py`（维护者显式 `SWU_TEST_SYSTEMD=1 uv run --locked pytest tests/test_notify_service_lifecycle.py -q`，仅禁网 `swu-fixture-*`，不读取真实配置或发送）。不要全局设置第三方 no-respawn 标志、增加发送超时或把 exit 0 冒充平台回执来制造成功。
+通知器只读取普通文件，验证状态结构、数量、状态码和固定文案，缺失、过期或畸形状态生成固定提醒。每天每个渠道在启动发送前排他创建 `notify-attempt-YYYY-MM-DD`（邮件加 `-email`）。发送过程不确定时保留该记录，禁止自动补发。发送子进程成功则添加 `notified-YYYY-MM-DD`。该标记只表示发送接口接受此次请求，收件人实际送达或已读仍需另行核实。systemd 通过 `KillMode=control-group` 及 `TimeoutStartSec=210` 约束整个服务生命周期。
 
 ## 6. 验证
 
@@ -199,6 +193,9 @@ readlink -f /opt/swu-checkin
 sudo systemctl disable --now swu-checkin.timer swu-checkin-notify.timer
 systemctl is-active swu-checkin.service swu-checkin-probe.service swu-checkin-notify.service
 # 确认没有 activating/active/deactivating 的任务后，再执行：
+# 切换前校验入口所用环境中的发行元数据和实际导入版本；任一不符就停止。
+sudo -u swu-checkin "$release_dir/.venv/bin/python" -I \
+  "$release_dir/deploy/verify-installed-version.py" "$release_tag" || exit 1
 sudo -u swu-checkin "$release_dir/.venv/bin/swu-checkin" --help
 sudo ln -sfn "$release_dir" /opt/swu-checkin.next
 sudo mv -Tf /opt/swu-checkin.next /opt/swu-checkin
@@ -241,6 +238,6 @@ sudo swu-checkin-set-credentials
 - timer 没触发：检查 `systemctl list-timers` 和系统时钟；units 使用显式 `Asia/Shanghai`；
 - 提示运行锁：已有正式 service 正在执行，等待结束，不要删除活跃锁文件；
 - 状态 3/4：运行 probe、查看脱敏异常类型，并按 [故障排查](docs/troubleshooting.md) 处理；
-- 通知未发：先确认签到状态文件，再检查 `notify.env` 和 OpenClaw Telegram 通道。
+- 通知未发：先确认签到状态文件，再检查 `notify.env` 的渠道、Telegram 原生目标和机器人 token。
 
 本 fork 的 systemd、状态文件、锁和 notifier 由当前仓库独立维护；相关问题请提交到 [当前仓库 Issues](https://github.com/Maximora-byte/swu-checkin/issues)。

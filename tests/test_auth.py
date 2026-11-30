@@ -132,6 +132,7 @@ def _captcha_response(status_code: int) -> requests.Response:
     response = requests.Response()
     response.status_code = status_code
     response.url = "https://idm.swu.edu.cn/am/validate.code"
+    response._content_consumed = True
     response._content = b"synthetic-image"
     return response
 

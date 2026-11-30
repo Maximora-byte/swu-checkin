@@ -22,7 +22,9 @@ def fake_cli(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("OPENCLAW_STATE_DIR", str(tmp_path))
-    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("SWUDK_NOTIFY_STATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setenv("SWUDK_TELEGRAM_BOT_TOKEN", "12345:synthetic")
     monkeypatch.setenv("SWUDK_NOTIFY_TARGET", SECRET)
     monkeypatch.setattr(notify, "today_shanghai", lambda: "2026-09-17")
     script = tmp_path / "fake_cli.py"
@@ -54,7 +56,7 @@ def test_nonzero_has_bounded_safe_diagnostic(fake_cli, tmp_path, capsys):
     assert SECRET not in diagnostic
     assert len(diagnostic) < 256
     assert len(calls) == 1
-    assert not (tmp_path / "notified-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signal exit status")
@@ -66,7 +68,7 @@ def test_signal_exit_is_classified_without_output(fake_cli, tmp_path, capsys):
     assert "signal=15" in diagnostic
     assert SECRET not in diagnostic
     assert len(calls) == 1
-    assert not (tmp_path / "notified-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
 
 
 def test_spawn_failure_is_safe_and_not_retried(fake_cli, monkeypatch, tmp_path, capsys):
@@ -80,7 +82,7 @@ def test_spawn_failure_is_safe_and_not_retried(fake_cli, monkeypatch, tmp_path, 
     assert SECRET not in diagnostic
     assert len(diagnostic) < 256
     launch.assert_called_once()
-    assert not (tmp_path / "notified-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux /proc and subreaper integration")
@@ -126,7 +128,7 @@ while True:
         pids = [int((tmp_path / f"pid-{role}").read_text()) for role in range(3)]
         assert (tmp_path / "send-attempted").exists()
         assert len(calls) == 1
-        assert not (tmp_path / "notified-2026-09-17").exists()
+        assert not (tmp_path / "private" / "notified-2026-09-17").exists()
         # KILL delivery is asynchronous for non-child descendants: allow scheduling.
         # A zombie is terminated, not a live worker; finally reaps adopted children.
         for pid in pids:
@@ -166,7 +168,7 @@ def test_cleanup_wait_is_bounded(fake_cli, monkeypatch, tmp_path, capsys):
     diagnostic = capsys.readouterr().err
     assert "reason=cleanup_timeout outcome=unknown_after_send" in diagnostic
     assert SECRET not in diagnostic
-    assert not (tmp_path / "notified-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
 
 
 def test_exit_zero_preserves_cli_marker_contract(fake_cli, monkeypatch, tmp_path, capsys):
@@ -174,12 +176,13 @@ def test_exit_zero_preserves_cli_marker_contract(fake_cli, monkeypatch, tmp_path
     calls = fake_cli(f"print({SECRET!r})\n")
     monkeypatch.setenv("SWUDK_NOTIFY_DRY_RUN", "1" if dry_run else "0")
     assert notify.main() == 0
-    marker = tmp_path / "notified-2026-09-17"
+    marker = tmp_path / "private" / "notified-2026-09-17"
     assert marker.read_text() == "sent\n"
     if os.name == "posix":
         assert marker.stat().st_mode & 0o777 == 0o600
     assert ("--dry-run" in calls[0]) is dry_run
-    assert "--json" in calls[0]
+    assert calls[0] == [sys.executable, "-m", "swu_checkin.telegram_notify"]
+    assert SECRET not in str(calls[0])
     assert notify.main() == 0  # An existing marker skips a second launch.
     assert len(calls) == 1
     captured = capsys.readouterr()
@@ -187,13 +190,20 @@ def test_exit_zero_preserves_cli_marker_contract(fake_cli, monkeypatch, tmp_path
 
 
 def _write_status(state_dir, *, code: int = 1, message: str = "签到成功") -> None:
-    payload = {"date": "2026-09-17", "attempts": [{"code": code, "message": message}]}
-    (state_dir / "status.json").write_text(json.dumps(payload), encoding="utf-8")
+    payload = {
+        "date": "2026-09-17",
+        "successful": code in (1, 2, 5),
+        "attempts": [{"at": "2026-09-17T21:00:00", "code": code, "message": message}],
+    }
+    (state_dir / "shared").mkdir(exist_ok=True)
+    (state_dir / "shared" / "status.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
 def test_notifier_requires_external_target(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     _write_status(tmp_path)
-    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("SWUDK_NOTIFY_STATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setenv("SWUDK_TELEGRAM_BOT_TOKEN", "12345:synthetic")
     monkeypatch.delenv("SWUDK_NOTIFY_TARGET", raising=False)
     monkeypatch.setattr(notify, "today_shanghai", lambda: "2026-09-17")
     run = Mock()
@@ -212,7 +222,7 @@ def test_notifier_timeout_does_not_mark_day_as_sent(fake_cli, monkeypatch, tmp_p
 
     assert notify.main() == 1
     assert "reason=timeout outcome=unknown_after_send" in capsys.readouterr().err
-    assert not (tmp_path / "notified-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
@@ -287,8 +297,8 @@ def test_denied_group_cleanup_preserves_quarantine(fake_cli, monkeypatch, tmp_pa
     monkeypatch.setattr(notify.time, "sleep", Mock())
     assert notify.main() == 1
     assert "reason=cleanup_error outcome=unknown_after_send" in capsys.readouterr().err
-    assert not (tmp_path / "notified-2026-09-17").exists()
-    assert (tmp_path / "notify-attempt-2026-09-17").read_text() == "delivery_unverified\n"
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
+    assert (tmp_path / "private" / "notify-attempt-2026-09-17").read_text() == "delivery_unverified\n"
     assert notify.main() == 1
     launch.assert_called_once()
 
@@ -311,7 +321,7 @@ from unittest.mock import Mock, patch
 from swu_checkin import time_utils
 
 failure = sys.argv[1]
-state = Path(os.environ["SWUDK_STATE_DIR"])
+state = Path(os.environ["SWUDK_NOTIFY_STATE_DIR"]).parent
 time_utils.today_shanghai = lambda: "2026-09-17"
 
 def launch(command, **kwargs):
@@ -339,7 +349,9 @@ with patch("subprocess.Popen", side_effect=launch), patch("os.killpg", side_effe
 """
     env = {
         **os.environ,
-        "SWUDK_STATE_DIR": str(tmp_path),
+        "SWUDK_STATE_DIR": str(tmp_path / "shared"),
+        "SWUDK_NOTIFY_STATE_DIR": str(tmp_path / "private"),
+        "SWUDK_TELEGRAM_BOT_TOKEN": "12345:synthetic",
         "SWUDK_NOTIFY_TARGET": target,
         "PYTHONPATH": str(Path(notify.__file__).resolve().parents[1]),
     }
@@ -352,8 +364,8 @@ with patch("subprocess.Popen", side_effect=launch), patch("os.killpg", side_effe
     assert len(first.stderr) < 256
     for secret in (target, message, "synthetic-private-cleanup", "Traceback"):
         assert secret not in first.stdout + first.stderr
-    assert not (tmp_path / "notified-2026-09-17").exists()
-    assert (tmp_path / "notify-attempt-2026-09-17").read_text() == "delivery_unverified\n"
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
+    assert (tmp_path / "private" / "notify-attempt-2026-09-17").read_text() == "delivery_unverified\n"
     second = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
     assert second.returncode == 1
     assert "reason=attempt_exists outcome=delivery_unverified" in second.stderr
@@ -365,8 +377,8 @@ def test_dry_run_does_not_suppress_real_send(fake_cli, monkeypatch, tmp_path, ch
     calls = fake_cli(f"import sys\nsys.exit({child_exit})\n")
     monkeypatch.setenv("SWUDK_NOTIFY_DRY_RUN", "1")
     assert notify.main() == (0 if child_exit == 0 else 1)
-    assert not (tmp_path / "notified-2026-09-17").exists()
-    assert not (tmp_path / "notify-attempt-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notified-2026-09-17").exists()
+    assert not (tmp_path / "private" / "notify-attempt-2026-09-17").exists()
     monkeypatch.setenv("SWUDK_NOTIFY_DRY_RUN", "0")
     fake_cli("pass\n")
     assert notify.main() == 0
@@ -404,3 +416,29 @@ def test_invalid_timeout_does_not_spawn_or_write(fake_cli, monkeypatch, tmp_path
     assert not calls
     assert not list(tmp_path.glob("*-2026-09-17"))
     assert value not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad_status", [b"[", b"[" * 1500 + b"]" * 1500, b"x" * 16385])
+def test_untrusted_status_falls_back_to_fixed_message(tmp_path, bad_status):
+    path = tmp_path / "status.json"
+    path.write_bytes(bad_status)
+    attempts, error = notify._load_status(path, "2026-09-17")
+    assert not attempts and error
+
+
+def test_shared_message_is_not_relayed(tmp_path):
+    _write_status(tmp_path, message=SECRET)
+    attempts, error = notify._load_status(tmp_path / "shared" / "status.json", "2026-09-17")
+    assert not attempts and error
+    assert SECRET not in notify._build_message(attempts, "2026-09-17", error)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shared file types")
+def test_non_regular_status_entries_are_rejected(tmp_path):
+    path = tmp_path / "status.json"
+    os.mkfifo(path)
+    assert notify._load_status(path, "2026-09-17")[1]
+    path.unlink()
+    _write_status(tmp_path)
+    path.symlink_to(tmp_path / "shared" / "status.json")
+    assert notify._load_status(path, "2026-09-17")[1]

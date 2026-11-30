@@ -31,6 +31,7 @@ SECRET = "synthetic-password"
 
 def response(url, content=b"", status=200):
     result = requests.Response()
+    result._content_consumed = True
     result.url, result._content, result.status_code = url, content, status
     return result
 

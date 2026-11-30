@@ -138,7 +138,6 @@ class SwuClient:
                     raise DormitorySchemaError(
                         "dormitory coordinates could not be resolved from map or history fallback"
                     ) from map_error
-                self._record_coordinate_history(address.building, hist_coords, source="history")
                 return DormitoryInfo(
                     latitude=hist_coords.latitude,
                     longitude=hist_coords.longitude,

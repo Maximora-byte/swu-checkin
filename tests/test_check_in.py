@@ -25,6 +25,7 @@ from swu_checkin.service import (
     evaluate_vacation_records,
 )
 from swu_checkin.status import CheckinStatus, VacationStatus, is_successful_checkin_status
+from swu_checkin.storage import StoredAttempt
 
 
 def _context() -> CheckinContext:
@@ -515,16 +516,16 @@ def test_status_record_preserves_an_earlier_success(tmp_path):
     ],
 )
 def test_telegram_summary_for_terminal_statuses(code: CheckinStatus, prefix: str):
-    attempts = [{"code": int(code), "message": "测试结果"}]
+    attempts = (StoredAttempt("2026-09-17T21:00:00", int(code), "测试结果"),)
 
     assert _build_message(attempts, "2026-09-17", "").startswith(prefix)
 
 
 def test_notification_prefers_any_successful_attempt():
-    attempts = [
-        {"code": 1, "message": "签到成功"},
-        {"code": 4, "message": "网络错误或数据异常"},
-    ]
+    attempts = (
+        StoredAttempt("2026-09-17T21:00:00", 1, "签到成功"),
+        StoredAttempt("2026-09-17T21:01:00", 4, "网络错误或数据异常"),
+    )
 
     message = _build_message(attempts, "2026-09-17", "")
 
