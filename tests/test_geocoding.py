@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -25,7 +26,8 @@ def _json_response(payload: object, *, status_code: int = 200) -> Mock:
     return response
 
 
-def test_school_coordinates_win_without_calling_map_fallback():
+def test_school_coordinates_win_without_calling_map_fallback(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setenv("SWUDK_COORD_HISTORY_FILE", str(tmp_path / "coord-history.json"))
     session = Mock()
     session.post.return_value = _json_response(
         {
@@ -47,7 +49,8 @@ def test_school_coordinates_win_without_calling_map_fallback():
     resolver.assert_not_called()
 
 
-def test_missing_school_coordinates_falls_back_to_map_resolver():
+def test_missing_school_coordinates_falls_back_to_map_resolver(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setenv("SWUDK_COORD_HISTORY_FILE", str(tmp_path / "coord-history.json"))
     session = Mock()
     session.post.return_value = _json_response(
         {
