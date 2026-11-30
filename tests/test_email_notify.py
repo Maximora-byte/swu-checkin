@@ -87,9 +87,12 @@ def test_failure_redacts_exception_no_retry(smtp_env, capsys):
 
 def test_email_wrapper_isolated_marker_and_private_body(smtp_env, monkeypatch, tmp_path):
     monkeypatch.setenv("SWUDK_NOTIFY_CHANNEL", "email")
-    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("SWUDK_NOTIFY_STATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setenv("SWUDK_TELEGRAM_BOT_TOKEN", "12345:synthetic")
     monkeypatch.setattr(notify, "today_shanghai", lambda: "2026-11-14")
-    (tmp_path / "notified-2026-11-14").write_text("sent")
+    (tmp_path / "private").mkdir(mode=0o700)
+    (tmp_path / "private" / "notified-2026-11-14").write_text("sent")
     child = Mock(wait=Mock(return_value=0))
     launch = Mock(return_value=child)
     monkeypatch.setattr(notify.subprocess, "Popen", launch)
@@ -97,7 +100,7 @@ def test_email_wrapper_isolated_marker_and_private_body(smtp_env, monkeypatch, t
     args, kwargs = launch.call_args
     assert args[0][-1] == "swu_checkin.email_notify"
     assert "SWUDK_EMAIL_BODY" in kwargs["env"]
-    assert (tmp_path / "notified-2026-11-14-email").exists()
+    assert (tmp_path / "private" / "notified-2026-11-14-email").exists()
     assert notify.main() == 0
     assert launch.call_count == 1
 
@@ -119,7 +122,9 @@ def test_refused_recipient_is_failure(smtp_env):
 def test_email_wrapper_dry_run_writes_no_markers(smtp_env, monkeypatch, tmp_path):
     monkeypatch.setenv("SWUDK_NOTIFY_CHANNEL", "email")
     monkeypatch.setenv("SWUDK_NOTIFY_DRY_RUN", "1")
-    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SWUDK_STATE_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("SWUDK_NOTIFY_STATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setenv("SWUDK_TELEGRAM_BOT_TOKEN", "12345:synthetic")
     child = Mock(wait=Mock(return_value=0))
     monkeypatch.setattr(notify.subprocess, "Popen", Mock(return_value=child))
     assert notify.main() == 0

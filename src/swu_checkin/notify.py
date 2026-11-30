@@ -5,18 +5,22 @@ from __future__ import annotations
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from .status import CheckinStatus
+from .status import CheckinStatus, status_message
+from .storage import StoredAttempt, parse_run_status
+from .telegram_notify import valid_bot_token
 from .time_utils import today_shanghai
 
 SUCCESS_CODES = {int(CheckinStatus.SUCCESS), int(CheckinStatus.ALREADY_CHECKED_IN)}
 LEAVE_CODE = int(CheckinStatus.ON_LEAVE)
 SEND_TIMEOUT = 120
 TERMINATE_GRACE = 2
+_SYSTEM_STATE_ROOT = Path("/var/lib")
 
 
 def _stop_send(process: subprocess.Popen) -> None:
@@ -52,34 +56,87 @@ def _stop_send(process: subprocess.Popen) -> None:
     process.wait(timeout=TERMINATE_GRACE)
 
 
-def _load_status(path: Path, today: str) -> tuple[list[dict], str]:
+def _load_status(path: Path, today: str) -> tuple[tuple[StoredAttempt, ...], str]:
+    # The producer controls the directory entry. A FIFO must never block this reader.
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError, TypeError):
-        return [], "没有读取到今天的任务结果"
-    if payload.get("date") != today or not isinstance(payload.get("attempts"), list):
-        return [], "今天没有产生有效的任务结果"
-    attempts = [attempt for attempt in payload["attempts"] if isinstance(attempt, dict)]
-    if not attempts:
-        return [], "今天没有产生有效的任务结果"
-    return attempts, ""
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            metadata = os.fstat(stream.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 16384:
+                raise ValueError
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError
+        record = parse_run_status(json.loads(raw.decode("utf-8")))
+    except (OSError, ValueError, RecursionError):
+        return (), "没有读取到今天的任务结果"
+    if record.date != today or not record.attempts:
+        return (), "今天没有产生有效的任务结果"
+    return record.attempts, ""
 
 
-def _build_message(attempts: list[dict], today: str, error: str) -> str:
+def _build_message(attempts: tuple[StoredAttempt, ...], today: str, error: str) -> str:
     if error:
         return f"❌ SWU 宿舍签到未完成\n日期：{today}\n原因：{error}\n请尽快手动检查。"
 
-    successful = [attempt for attempt in attempts if attempt.get("code") in SUCCESS_CODES]
-    leave = [attempt for attempt in attempts if attempt.get("code") == LEAVE_CODE]
-    last = attempts[-1] if attempts else {}
+    successful = [attempt for attempt in attempts if attempt.code in SUCCESS_CODES]
     if successful:
-        result = successful[-1].get("message", "已签到")
+        result = status_message(successful[-1].code)
         return f"✅ SWU 宿舍签到成功\n日期：{today}\n结果：{result}\n今日执行：{len(attempts)} 次"
-    if leave:
+    if any(attempt.code == LEAVE_CODE for attempt in attempts):
         return f"ℹ️ SWU 宿舍签到：今日无需签到\n日期：{today}\n原因：请假期间\n今日执行：{len(attempts)} 次"
 
-    result = last.get("message", "未知错误")
+    result = status_message(attempts[-1].code)
     return f"❌ SWU 宿舍签到未完成\n日期：{today}\n最后结果：{result}\n今日执行：{len(attempts)} 次\n请尽快手动检查。"
+
+
+def _write_marker(path: Path, content: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _prepare_state(private: Path, shared: Path, today: str) -> None:
+    if private.resolve().is_relative_to(shared.resolve()):
+        raise OSError("private notifier state overlaps producer state")
+    private.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # DynamicUser StateDirectory may be a systemd-owned link under /var/lib.
+    if private == _SYSTEM_STATE_ROOT / "swu-checkin-notify" and private.is_symlink():
+        system_parent = _SYSTEM_STATE_ROOT.stat()
+        if (
+            system_parent.st_uid != 0
+            or system_parent.st_mode & 0o022
+            or private.resolve() != _SYSTEM_STATE_ROOT / "private" / private.name
+        ):
+            raise OSError("unexpected notifier state symlink")
+        metadata = private.stat()
+    else:
+        metadata = private.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or (
+        os.name == "posix" and (metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077)
+    ):
+        raise OSError("unsafe notifier state")
+    migrated = private / ".legacy-guards-imported"
+    if migrated.exists():
+        return
+    # Never open a legacy marker. Even an empty entry denotes a possible send.
+    for suffix in ("", "-email"):
+        for prefix in ("notified", "notify-attempt"):
+            name = f"{prefix}-{today}{suffix}"
+            try:
+                (shared / name).lstat()
+            except FileNotFoundError:
+                continue
+            try:
+                _write_marker(private / f"notify-attempt-{today}{suffix}", "delivery_unverified\n")
+            except FileExistsError:
+                pass
+    try:
+        _write_marker(migrated, "done\n")
+    except FileExistsError:
+        pass
 
 
 def main() -> int:
@@ -96,7 +153,17 @@ def main() -> int:
     today = today_shanghai()
     channel = os.getenv("SWUDK_NOTIFY_CHANNEL", "telegram")
     suffix = "-email" if channel == "email" else ""
-    marker = state_dir / f"notified-{today}{suffix}"
+    if channel not in {"telegram", "email"}:
+        print("notify stage=config reason=invalid_channel outcome=not_sent", file=sys.stderr)
+        return 2
+    private = Path(os.getenv("SWUDK_NOTIFY_STATE_DIR", "/var/lib/swu-checkin-notify"))
+    if not dry_run:
+        try:
+            _prepare_state(private, state_dir, today)
+        except OSError:
+            print("notify stage=guard reason=state_error outcome=not_sent", file=sys.stderr)
+            return 1
+    marker = private / f"notified-{today}{suffix}"
     if not dry_run and marker.exists():
         print(f"{today} CLI 完成标记已存在，跳过；平台送达未核验")
         return 0
@@ -108,39 +175,20 @@ def main() -> int:
         print("通知未配置：缺少 SWUDK_NOTIFY_TARGET", file=sys.stderr)
         return 2
 
-    command = [
-        "/usr/bin/openclaw",
-        "message",
-        "send",
-        "--channel",
-        os.getenv("SWUDK_NOTIFY_CHANNEL", "telegram"),
-        "--account",
-        os.getenv("SWUDK_NOTIFY_ACCOUNT", "default"),
-        "--target",
-        target,
-        "--message",
-        message,
-        "--json",
-    ]
-    child_env = None
-    if channel == "email":
-        command = [sys.executable, "-m", "swu_checkin.email_notify"]
-        child_env = os.environ.copy()
-        child_env["SWUDK_EMAIL_BODY"] = message
-    elif dry_run:
-        command.append("--dry-run")
+    if channel == "telegram" and not valid_bot_token(os.getenv("SWUDK_TELEGRAM_BOT_TOKEN", "")):
+        print("notify stage=config reason=invalid_telegram_token outcome=not_sent", file=sys.stderr)
+        return 2
+    module = "swu_checkin.email_notify" if channel == "email" else "swu_checkin.telegram_notify"
+    command = [sys.executable, "-m", module]
+    child_env = os.environ.copy()
+    child_env["SWUDK_EMAIL_BODY" if channel == "email" else "SWUDK_TELEGRAM_BODY"] = message
 
     if not dry_run:
         # Claim before spawning: an interrupted or failed CLI may already have sent.
         # This is a conservative replay quarantine, never a platform delivery receipt.
-        attempt = state_dir / f"notify-attempt-{today}{suffix}"
+        attempt = private / f"notify-attempt-{today}{suffix}"
         try:
-            state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd = os.open(attempt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write("delivery_unverified\n")
-                stream.flush()
-                os.fsync(stream.fileno())
+            _write_marker(attempt, "delivery_unverified\n")
         except FileExistsError:
             print("notify stage=guard reason=attempt_exists outcome=delivery_unverified", file=sys.stderr)
             return 1
@@ -196,8 +244,7 @@ def main() -> int:
         return 0
 
     try:
-        marker.write_text("sent\n", encoding="utf-8")
-        os.chmod(marker, 0o600)
+        _write_marker(marker, "sent\n")
     except OSError:
         print("notify stage=state reason=marker_error outcome=delivery_unverified", file=sys.stderr)
         return 1

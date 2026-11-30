@@ -30,13 +30,18 @@ chown swu-checkin:swu-checkin "$state_root/status.json"
 [[ $(stat -c %G "$state_root/status.json") == swu-checkin ]]
 echo "status_mode=0640 owner=swu-checkin group=swu-checkin"
 
+# Match the notifier's dynamic identity and read-only view of producer state.
+# This temporary fixture lives under /tmp; disable PrivateTmp only for this check.
 systemd-run --unit=swu-state-group-read-test --wait --collect --pipe --quiet \
   --property=Type=oneshot \
-  --property=User=root \
-  --property=Group=swu-checkin \
+  --property=DynamicUser=yes \
+  --property=SupplementaryGroups=swu-checkin \
+  --property=ProtectSystem=strict \
+  --property=PrivateTmp=false \
+  --property=ReadOnlyPaths="$state_root" \
   --property=CapabilityBoundingSet= \
-  /usr/bin/test -r "$state_root/status.json"
-echo "group_read=ok capabilities=empty"
+  /bin/sh -ec 'test -r "$1/status.json" && ! test -w "$1/status.json" && ! test -w "$1"' sh "$state_root"
+echo "notifier_group_read=ok producer_state_write=denied"
 
 if systemd-run --unit=swu-state-unrelated-read-test --wait --collect --pipe --quiet \
   --property=Type=oneshot \
@@ -49,13 +54,13 @@ if systemd-run --unit=swu-state-unrelated-read-test --wait --collect --pipe --qu
 fi
 echo "unrelated_read=denied capabilities=empty"
 
+# RuntimeDirectory is private to the transient user and removed on unit completion.
 systemd-run --unit=swu-state-marker-write-test --wait --collect --pipe --quiet \
   --property=Type=oneshot \
-  --property=User=root \
-  --property=Group=swu-checkin \
+  --property=DynamicUser=yes \
+  --property=RuntimeDirectory=swu-state-marker-write-test \
+  --property=RuntimeDirectoryMode=0700 \
   --property=CapabilityBoundingSet= \
   --property=UMask=0077 \
-  /usr/bin/touch "$state_root/notified-test"
-
-[[ -f "$state_root/notified-test" ]]
-echo "marker_write=ok capabilities=empty"
+  /bin/sh -ec 'test "$(stat -c %a "$RUNTIME_DIRECTORY")" = 700 && touch "$RUNTIME_DIRECTORY/notified-test"'
+echo "private_marker_write=ok capabilities=empty"

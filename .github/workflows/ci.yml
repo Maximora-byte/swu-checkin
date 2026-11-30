@@ -23,8 +23,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The merge checkout supplies the PR objects. Execute policy only from the event's base tree.
+      - name: Prepare trusted CI policy
+        env:
+          POLICY_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: git worktree add --detach "$RUNNER_TEMP/ci-policy" "$POLICY_SHA"
       - name: Select trusted documentation preview optimization
         id: scope
+        working-directory: ${{ runner.temp }}/ci-policy
         run: python scripts/ci_preview_scope.py --event-path "$GITHUB_EVENT_PATH" --output "$GITHUB_OUTPUT"
 
   preview-quality:
@@ -37,10 +43,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: python -m pip install Pillow==13.0.0
+      # The merge checkout supplies the PR objects. Execute policy only from the event's base tree.
+      - name: Prepare trusted CI policy
+        env:
+          POLICY_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: git worktree add --detach "$RUNNER_TEMP/ci-policy" "$POLICY_SHA"
+      - working-directory: ${{ runner.temp }}/ci-policy
+        run: python -m pip install Pillow==13.0.0
       - name: Check preview verifier acceptance and rejection cases
+        working-directory: ${{ runner.temp }}/ci-policy
         run: python -m unittest discover -s scripts -p 'test_preview_pixels.py' -v
       - name: Verify lossless preview pixels and color profiles
+        working-directory: ${{ runner.temp }}/ci-policy
         run: python scripts/verify_preview_pixels.py
 
   linux-quality:

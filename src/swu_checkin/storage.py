@@ -41,6 +41,11 @@ def load_run_status(status_path: str) -> StoredRunStatus | None:
         return None
     except (json.JSONDecodeError, OSError, UnicodeError) as error:
         raise StatusStorageError("无法读取本地状态文件") from error
+    return parse_run_status(payload)
+
+
+def parse_run_status(payload: object) -> StoredRunStatus:
+    """Validate the producer schema before using any shared-state fields."""
     if not isinstance(payload, dict) or set(payload) != {"date", "attempts", "successful"}:
         raise StatusStorageError("本地状态文件结构无效")
     if not isinstance(payload["date"], str) or not isinstance(payload["successful"], bool):

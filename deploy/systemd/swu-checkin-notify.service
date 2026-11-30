@@ -1,24 +1,23 @@
 [Unit]
-Description=Send the daily SWU check-in result to Telegram
+Description=Send the daily SWU check-in notification
 Documentation=https://github.com/Maximora-byte/swu-checkin
 After=network-online.target swu-checkin.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-# OpenClaw is installed for root and reads root-owned channel configuration/state.
-User=root
-Group=swu-checkin
+DynamicUser=yes
+User=swu-checkin-notify
+SupplementaryGroups=swu-checkin
 WorkingDirectory=/opt/swu-checkin
 EnvironmentFile=/etc/swu-checkin/notify.env
 Environment=TZ=Asia/Shanghai
 Environment=SWUDK_STATE_DIR=/var/lib/swu-checkin
 Environment=SWUDK_NOTIFY_CHANNEL=telegram
-Environment=SWUDK_NOTIFY_ACCOUNT=default
-Environment=XDG_CACHE_HOME=/var/cache/swu-checkin
+Environment=SWUDK_NOTIFY_STATE_DIR=/var/lib/swu-checkin-notify
 ExecStart=/opt/swu-checkin/.venv/bin/swu-checkin-notify
-CacheDirectory=swu-checkin
-CacheDirectoryMode=0700
+StateDirectory=swu-checkin-notify
+StateDirectoryMode=0700
 UMask=0077
 TimeoutStartSec=210
 # Application return is not unit completion: stop every remaining cgroup member,
@@ -30,8 +29,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=/var/lib/swu-checkin /root/.openclaw/state
+ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true

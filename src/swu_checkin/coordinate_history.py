@@ -15,9 +15,9 @@ from .api_models import ApiSchemaError, parse_coordinate
 from .geocoding import Coordinates, build_dormitory_queries
 from .time_utils import now_shanghai
 
-_HISTORY_VERSION = 1
+_HISTORY_VERSION = 2
 _MAX_HISTORY_ENTRIES = 30
-_ALLOWED_SOURCES = frozenset({"school", "map", "history"})
+_ALLOWED_SOURCES = frozenset({"school", "map"})
 
 
 class CoordinateHistoryStoreProtocol(Protocol):
@@ -67,7 +67,7 @@ class CoordinateHistoryStore:
             payload: object = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
             return []
-        if not isinstance(payload, dict) or payload.get("version") != _HISTORY_VERSION:
+        if not isinstance(payload, dict) or payload.get("version") not in (1, _HISTORY_VERSION):
             return []
         raw_entries = payload.get("entries")
         if not isinstance(raw_entries, list):
@@ -86,6 +86,7 @@ class CoordinateHistoryStore:
                 or len(b_key) != 64
                 or not isinstance(source, str)
                 or source not in _ALLOWED_SOURCES
+                or (payload["version"] == 1 and source != "school")
                 or not isinstance(recorded_at, str)
                 or not recorded_at.strip()
             ):

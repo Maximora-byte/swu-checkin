@@ -76,7 +76,13 @@ def _validate_notify_config(path: Path) -> bool:
             return False
         values[name] = parsed_values[0] if parsed_values else ""
 
-    return bool(values.get("SWUDK_NOTIFY_TARGET", "").strip())
+    if not values.get("SWUDK_NOTIFY_TARGET", "").strip():
+        return False
+    channel = values.get("SWUDK_NOTIFY_CHANNEL", "telegram")
+    return channel == "email" or (
+        channel == "telegram"
+        and re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", values.get("SWUDK_TELEGRAM_BOT_TOKEN", "")) is not None
+    )
 
 
 def _sync_notify_timer() -> None:

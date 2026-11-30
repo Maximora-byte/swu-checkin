@@ -42,7 +42,7 @@ def test_school_coordinates_record_to_history_without_calling_map(tmp_path: Path
     assert info == DormitoryInfo(latitude=29.8215, longitude=106.4255, building="西南大学橘园1舍", room="101")
     resolver.assert_not_called()
     saved = json.loads(history_path.read_text(encoding="utf-8"))
-    assert saved["version"] == 1
+    assert saved["version"] == 2
     assert len(saved["entries"]) == 1
     assert saved["entries"][0]["source"] == "school"
     assert saved["entries"][0]["latitude"] == 29.8215
@@ -70,14 +70,14 @@ def test_map_fallback_records_to_history_and_third_tier_reuses_it_on_map_failure
     info_1 = client_1.get_dormitory_info()
     assert info_1 == DormitoryInfo(latitude=29.8241, longitude=106.4281, building="西南大学橘园1舍", room="101")
 
-    # Second run: map fallback fails, third-tier history fallback succeeds and records "history"
+    # Second run: map fallback fails, third-tier history fallback succeeds without overwriting the provenance
     failing_resolver = Mock(side_effect=DormitorySchemaError("map unavailable"))
     client_2 = SwuClient("token", session=session, coordinate_resolver=failing_resolver, coordinate_history=store)
     info_2 = client_2.get_dormitory_info()
     assert info_2 == DormitoryInfo(latitude=29.8241, longitude=106.4281, building="西南大学橘园1舍", room="101")
 
     saved = json.loads(history_path.read_text(encoding="utf-8"))
-    assert [entry["source"] for entry in saved["entries"]] == ["map", "history"]
+    assert [entry["source"] for entry in saved["entries"]] == ["map"]
 
 
 def test_third_tier_recovers_from_map_network_exception(tmp_path: Path):
@@ -176,3 +176,23 @@ def test_history_store_uses_status_file_directory_by_default(monkeypatch: pytest
 
     store = CoordinateHistoryStore()
     assert store.path == status_file.parent / "coordinate-history.json"
+
+
+def test_legacy_cache_preserves_school_and_drops_unverified_sources_on_upgrade(tmp_path):
+    path = tmp_path / "history.json"
+    store = CoordinateHistoryStore(path)
+    building = "西南大学橘园1舍"
+    school = Coordinates(29.821, 106.425)
+    store.record(building, school, source="school")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    entry = payload["entries"][0]
+    payload["version"] = 1
+    payload["entries"].extend(dict(entry, source=source, latitude=29.83) for source in ("map", "history"))
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert store.load_latest(building) == school
+    verified_map = Coordinates(29.824, 106.428)
+    store.record(building, verified_map, source="map")
+    assert store.load_latest(building) == verified_map
+    upgraded = json.loads(path.read_text(encoding="utf-8"))
+    assert upgraded["version"] == 2
+    assert [e["source"] for e in upgraded["entries"]] == ["school", "map"]
