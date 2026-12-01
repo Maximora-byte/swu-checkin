@@ -1,5 +1,6 @@
 package io.github.maximorabyte.swucheckin
 
+import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
@@ -62,9 +64,22 @@ class CheckinDateTest {
         showDate(clock)
         expectDate("SWU 查寝 · 11月11日 周三")
         val activity = compose.activity
-        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        clock.set(timestamp(12))
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        // Start a fresh local screen in this task. ActivityScenario's reusable
+        // EmptyActivity can finish late from a preceding test and immediately
+        // uncover this Activity before moveToState(CREATED) observes its stop.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = instrumentation.addMonitor(CheckinActivity::class.java.name, null, false)
+        compose.activityRule.scenario.onActivity { it.startActivity(Intent(it, CheckinActivity::class.java)) }
+        val cover = requireNotNull(instrumentation.waitForMonitorWithTimeout(monitor, 10_000)) {
+            "The local account screen did not open"
+        }
+        try {
+            compose.waitUntil(10_000) { compose.activityRule.scenario.state == Lifecycle.State.CREATED }
+            clock.set(timestamp(12))
+        } finally {
+            instrumentation.runOnMainSync { cover.finish() }
+        }
+        compose.waitUntil(10_000) { compose.activityRule.scenario.state == Lifecycle.State.RESUMED }
         expectDate("SWU 查寝 · 11月12日 周四")
         assertSame(activity, compose.activity)
     }
