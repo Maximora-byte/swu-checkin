@@ -287,3 +287,20 @@ def test_systemui_clock_accepts_different_rendered_times_and_sizes(time_text, si
     right = draw.textbbox((12, 6), time_text, font=font, anchor="lt")[2] + 9
     draw.ellipse((right, 6, right + size, 6 + size), outline="#333333", width=2)
     preview.verify_status_bar(image, size + 16)
+
+
+@pytest.mark.parametrize(
+    "end_pid,log",
+    [
+        ("92", ""),
+        ("", ""),
+        ("91", "F libc    : Fatal signal 11 (SIGSEGV)"),
+        ("91", "E AndroidRuntime: FATAL EXCEPTION: main"),
+        ("91", "F DEBUG   : Cmdline: system_server"),
+    ],
+)
+def test_16k_health_rejects_crashes_and_server_restarts(end_pid, log):
+    health = load_script("emulator_health", "scripts/android/verify_emulator_health.py")
+    health.verify("91", "91", "")
+    with pytest.raises(ValueError):
+        health.verify("91", end_pid, log)
