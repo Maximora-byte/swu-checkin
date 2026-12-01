@@ -12,8 +12,9 @@ mkdir -p "$ANDROID_AVD_HOME"
 case "$api:$page_size" in
   24:4096) image="system-images;android-24;default;x86_64"; memory_mb=1536; cores=2 ;;
   35:4096) image="system-images;android-35;google_apis;x86_64"; memory_mb=4096; cores=4 ;;
-  # Multiple guest CPUs on revision 5 produced native crashes before our APK was installed.
-  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=1 ;;
+  # API 35 revision 5 crashed in stock Google processes even without the APK.
+  # Use API 36 for the required x86_64 16 KiB run and keep 35 for the 4 KiB comparison.
+  36:16384) image="system-images;android-36;google_apis_ps16k;x86_64"; memory_mb=6144; cores=4 ;;
   *) echo 'Unsupported feasibility API' >&2; exit 1 ;;
 esac
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools </dev/null
@@ -69,7 +70,9 @@ for _ in $(seq 1 180); do
 done
 [[ "$ready" == true ]] || { echo 'Emulator boot timed out'; exit 1; }
 adb shell input keyevent 82
-adb shell getprop ro.build.version.sdk >> android/evidence/emulator.txt
+guest_api="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+[[ "$guest_api" == "$api" ]] || { echo "Unexpected Android API: $guest_api"; exit 1; }
+printf '%s\n' "$guest_api" >> android/evidence/emulator.txt
 adb shell getprop ro.product.cpu.abi >> android/evidence/emulator.txt
 # Android 7's shell has no getconf. This is metadata, not a pass/fail check.
 if ! adb shell getconf PAGE_SIZE >> android/evidence/emulator.txt 2>/dev/null; then
@@ -77,7 +80,7 @@ if ! adb shell getconf PAGE_SIZE >> android/evidence/emulator.txt 2>/dev/null; t
     | awk '!found && /KernelPageSize:/ {print $2 * 1024; found=1} END {if (!found) exit 1}' \
     >> android/evidence/emulator.txt || echo 'page_size=not_reported' >> android/evidence/emulator.txt
 fi
-if [[ "$api" == 35 ]]; then
+if [[ "$api" != 24 ]]; then
   actual_page_size="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
   [[ "$actual_page_size" == "$page_size" ]] || { echo 'Device page size does not match test matrix'; exit 1; }
 fi
@@ -88,6 +91,7 @@ if [[ "$page_size" == 16384 ]]; then
   [[ "$initial_system_pid" =~ ^[0-9]+$ ]] || { echo 'Missing system_server before tests'; exit 1; }
   printf 'online_cpus=%s\nsystem_server_start=%s\n' "$online_cpus" "$initial_system_pid" >> android/evidence/emulator.txt
   adb shell getprop ro.build.fingerprint >> android/evidence/emulator.txt
+  cat "$ANDROID_HOME/${image//;/\/}/source.properties" >> android/evidence/emulator.txt
 fi
 # These exact APKs were downloaded from the package job, not rebuilt here.
 [[ "$(git rev-parse HEAD)" == "$(cat android/evidence/commit.txt)" ]]
