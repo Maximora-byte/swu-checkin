@@ -12,7 +12,8 @@ mkdir -p "$ANDROID_AVD_HOME"
 case "$api:$page_size" in
   24:4096) image="system-images;android-24;default;x86_64"; memory_mb=1536; cores=2 ;;
   35:4096) image="system-images;android-35;google_apis;x86_64"; memory_mb=4096; cores=4 ;;
-  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=4 ;;
+  # Multiple guest CPUs on revision 5 produced native crashes before our APK was installed.
+  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=1 ;;
   *) echo 'Unsupported feasibility API' >&2; exit 1 ;;
 esac
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools </dev/null
@@ -80,6 +81,14 @@ if [[ "$api" == 35 ]]; then
   actual_page_size="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
   [[ "$actual_page_size" == "$page_size" ]] || { echo 'Device page size does not match test matrix'; exit 1; }
 fi
+if [[ "$page_size" == 16384 ]]; then
+  online_cpus="$(adb shell getconf _NPROCESSORS_ONLN | tr -d '\r')"
+  [[ "$online_cpus" == "$cores" ]] || { echo "Unexpected guest CPU count: $online_cpus"; exit 1; }
+  initial_system_pid="$(adb shell pidof system_server | tr -d '\r')"
+  [[ "$initial_system_pid" =~ ^[0-9]+$ ]] || { echo 'Missing system_server before tests'; exit 1; }
+  printf 'online_cpus=%s\nsystem_server_start=%s\n' "$online_cpus" "$initial_system_pid" >> android/evidence/emulator.txt
+  adb shell getprop ro.build.fingerprint >> android/evidence/emulator.txt
+fi
 # These exact APKs were downloaded from the package job, not rebuilt here.
 [[ "$(git rev-parse HEAD)" == "$(cat android/evidence/commit.txt)" ]]
 (cd android && sha256sum -c evidence/SHA256SUMS)
@@ -133,3 +142,11 @@ for _ in $(seq 1 30); do
 done
 [[ "$ui_ready" == true ]] || { echo 'Feasibility UI readiness timed out'; exit 1; }
 adb exec-out screencap -p > android/evidence/feasibility-screen.png
+
+# Instrumentation can succeed even after an unrelated process crashed on this guest.
+if [[ "$page_size" == 16384 ]]; then
+  final_system_pid="$(adb shell pidof system_server | tr -d '\r')"
+  printf 'system_server_end=%s\n' "$final_system_pid" >> android/evidence/emulator.txt
+  timeout --kill-after=5s 30s adb logcat -d -b crash > android/evidence/16k-validated-crash.log
+  python3 scripts/android/verify_emulator_health.py "$initial_system_pid" "$final_system_pid" android/evidence/16k-validated-crash.log
+fi
