@@ -11,33 +11,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [play35, api36]
-        trial: [1, 2, 3]
-    name: 16K / ${{ matrix.image }} / 4 CPU / trial ${{ matrix.trial }}
+        trial: [1, 2, 3, 4, 5]
+    name: Final API 36 / 16 KiB / cold boot ${{ matrix.trial }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          fetch-depth: 0
+          ref: 48cd55b73107f5e1f20161aee5b88211e5925223
           persist-credentials: false
       - name: Use the identical previously tested APKs in every trial
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          artifact-ids: '15487625632'
+          name: android-feasibility-apk-48cd55b73107f5e1f20161aee5b88211e5925223
           github-token: ${{ github.token }}
-          run-id: 46643670214
+          run-id: 46649678736
           path: android
           merge-multiple: true
-      - name: Cold boot, run built-in Settings without either APK, then exercise the app
-        env:
-          EXPERIMENT_IMAGE: ${{ matrix.image }}
+      - name: Exercise the committed CI harness without prewarming or retries
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$ANDROID_HOME/platform-tools:$JAVA_HOME/bin:$PATH"
-          scripts/android/ci-emulator.sh 35 16384
+          mkdir -p android/evidence
+          lscpu > android/evidence/host-cpu.txt
+          scripts/android/ci-emulator.sh 36 16384
       - name: Upload each independent trial including failures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: experiment-${{ matrix.image }}-${{ matrix.trial }}
+          name: experiment-confirm-${{ matrix.trial }}
           path: android/evidence/
           retention-days: 14
