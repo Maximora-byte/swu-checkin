@@ -71,7 +71,7 @@ jobs:
             page_size: 4096
           - api: 35
             page_size: 4096
-          - api: 35
+          - api: 36
             page_size: 16384
     runs-on: ubuntu-24.04
     timeout-minutes: 40

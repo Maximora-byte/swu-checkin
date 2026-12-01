@@ -2,6 +2,7 @@ package io.github.maximorabyte.swucheckin
 
 import android.view.WindowManager
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
@@ -46,14 +47,21 @@ class CheckinUiTest {
         }
         try {
             compose.onNodeWithTag("primary-action").performClick()
+            val overviewTab = compose.onNodeWithTag("nav-home")
             compose.onNodeWithTag("username").performTextInput("synthetic-user")
-            compose.onNodeWithTag("nav-home").performClick()
+            // IME animation moves the bottom navigation independently of Compose's test clock.
+            overviewTab.performSemanticsAction(SemanticsActions.OnClick).assertIsSelected()
             compose.onNodeWithText("待补全").assertExists()
-            compose.onNodeWithTag("nav-account").performClick()
+            compose.onNodeWithTag("nav-account").performSemanticsAction(SemanticsActions.OnClick).assertIsSelected()
             compose.onNodeWithTag("password").performTextInput("synthetic-password")
-            compose.onNodeWithTag("nav-home").performClick()
+            compose.runOnIdle {
+                assertTrue("Synthetic username was not retained", CheckinController.username == "synthetic-user")
+                assertTrue("Synthetic password was not entered", CheckinController.password == "synthetic-password")
+            }
+            overviewTab.performSemanticsAction(SemanticsActions.OnClick).assertIsSelected()
             compose.onNodeWithText("手动签到").assertDoesNotExist()
-            compose.onNodeWithText("查询今日状态").performScrollTo().performClick()
+            compose.onNodeWithTag("primary-action").assertTextContains("查询今日状态")
+                .assertIsEnabled().performScrollTo().performClick()
             Log.i("ManualUiTest", "waiting for captcha")
             compose.waitUntil(15_000) { CheckinController.busy || CheckinController.captcha.pending != null }
             compose.waitUntil(120_000) { CheckinController.captcha.pending != null }
