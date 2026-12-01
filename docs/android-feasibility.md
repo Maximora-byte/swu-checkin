@@ -41,11 +41,28 @@ cd android
 
 Gradle wrapper 与 distribution 都校验固定 SHA256。SDK 路径放本地 `android/local.properties` 或 `ANDROID_HOME`，不得提交。工作流使用 GitHub runner 已安装的官方工具和已有 SDK 许可，不自动接受新条款。较新的 x86_64 Android 在纯软件模拟下可能发生系统 watchdog/进程崩溃；CI 要求硬件加速，限定 GitHub-hosted 一次性 VM，只给当前测试用户 `/dev/kvm` 的 0600 访问权限。拒绝在自托管机器上修改设备权限，不开放世界可写权限，不修改用户电脑的虚拟化设置。
 
-CI API24 保留 1536 MB / 2 核的轻量配置；API35 普通镜像固定 4096 MB 内存，16 KB 镜像固定 6144 MB，均为 4 核并记录配置。16 KB 官方 Google 镜像在默认 2560 MB 下曾触发 `lowmemorykiller`，前台测试进程被系统杀死；该失败必须保留系统日志并通过增加模拟器内存重新验证，不能忽略失败或降低测试要求。本机启动 API35 对应镜像也应显式传入 `-memory 4096` / `-memory 6144` 和 `-accel on`。
+CI API24 保留 1536 MB / 2 核的轻量配置；API35 普通镜像固定 4096 MB 内存，API36 的 16 KB 镜像固定 6144 MB，均为 4 核并记录配置。16 KB 官方 Google 镜像在默认 2560 MB 下曾触发 `lowmemorykiller`，前台测试进程被系统杀死；该失败必须保留系统日志并通过增加模拟器内存重新验证，不能忽略失败或降低测试要求。本机启动上述两种镜像也应显式传入 `-memory 4096` / `-memory 6144` 和 `-accel on`。
 
-[`android-feasibility.yml`](../.github/workflows/android-feasibility.yml) 分别构建双 ABI debug APK、运行 lint、核对 Python/ABI 与实际许可，并在 API24/4 KB、API35/4 KB、API35/16 KB x86_64 模拟器执行 instrumentation。它支持手动运行和 Release 预检的精确 `workflow_call(ref)`；PR 由 `release.yml` 的路径规则统一触发，原生工作流不再独立重复响应 PR。手动运行默认使用 `github.sha`。API35 实际页大小必须匹配矩阵。debug 每状态十项 × 首装/覆盖/清数据共 30 项，第二进程锁探针仅在 debug。公共 HTTPS 需网络，失败不改写为通过；各行使用 package job 的同一 APK/test APK，核对源 commit 和 SHA256。debug 临时证书包不会自动公开为 Release。
+[`android-feasibility.yml`](../.github/workflows/android-feasibility.yml) 分别构建双 ABI debug APK、运行 lint、核对 Python/ABI 与实际许可，并在 API24/4 KB、API35/4 KB、API36/16 KB x86_64 模拟器执行 instrumentation。它支持手动运行和 Release 预检的精确 `workflow_call(ref)`；PR 由 `release.yml` 的路径规则统一触发，原生工作流不再独立重复响应 PR。手动运行默认使用 `github.sha`。API35 实际页大小必须匹配矩阵。debug 每状态十项 × 首装/覆盖/清数据共 30 项，第二进程锁探针仅在 debug。公共 HTTPS 需网络，失败不改写为通过；各行使用 package job 的同一 APK/test APK，核对源 commit 和 SHA256。debug 临时证书包不会自动公开为 Release。
 
 持久签名 release 单独检查 canonical ID、版本、非 debuggable、内嵌 `assets/BUILD-INFO.json` 的干净 commit/tree、许可证清单、证书和全部 ELF/ZIP 16 KB 对齐；来源必须与当前选定源码一致，脏工作区拒绝发行构建。一次性模拟器脚本仅接受未装正式包名的环境，每行九项共享生产测试 × 三安装状态，再加合成账号同证书重装保持两项共 29。详细构建、签名保管与验收状态见 [客户端指南](android-client.md)。
+
+### 2026-12-01 16 KiB 模拟器崩溃排查
+
+在 GitHub-hosted KVM runner 上，固定 Emulator 37.3.10.0、x86_64、6144 MB 和同一对已校验的 debug APK。每轮冷启动都先确认应用与测试包尚未安装，打开系统设置并观察 90 秒，然后验证首次安装、覆盖安装、清除数据三种场景，每种执行 10 项 instrumentation。
+
+| 配置 | 冷启动观察 |
+| --- | --- |
+| API 35 Google APIs，build 12960925，4 核 | 3/3 有系统组件原生崩溃。其中 2/3 在安装 APK 前已经发生，涉及 Google Play 服务和 Google 搜索。2/3 的全部应用测试仍然通过。 |
+| 同一 API 35 镜像，1 核 | 首批 3/3 完成测试且崩溃日志为空。另做 5 次无预热冷启动，2 次出现系统组件致命错误，另有一次界面测试未找到查询按钮。降到单核不能稳定消除故障。 |
+| API 35 Google Play，4 核 | 3 次均在安装应用前启动超时，没有取得可用于验收的结果。 |
+| API 36 Google APIs，build 13894323，4 核 | 首批 3/3 完成三种安装场景，安装前及测试结束时崩溃日志均为空。 |
+
+实验记录可在[核心数对照](https://github.com/Maximora-byte/swu-checkin/actions/runs/46646134994)、[单核加跑](https://github.com/Maximora-byte/swu-checkin/actions/runs/46647427033)和[系统镜像对照](https://github.com/Maximora-byte/swu-checkin/actions/runs/46648464774)中复查。比较所用应用 APK 的 SHA-256 为 `fc47ec89499c504b6d5dc9af98dae1ca2c8180023be811cb2a5a4428094b1b8b`。
+
+16 KiB 门禁读取实际 API、页大小、在线核心数和镜像指纹，并检查测试前后 `system_server` PID 与整个 guest 的崩溃日志。旧镜像中应用进程自身也出现过一次 Compose/ART 栈的 SIGSEGV；没有证据能把这一次单独定位到模拟器、ART 或业务代码。此次调查针对 x86_64 模拟器，真实 ARM64 设备仍需独立验收。
+
+最终测试使用 API 36 的 `google_apis_ps16k;x86_64`，SDK 镜像 revision 7。独立复核 5 台新 runner（包含 Intel 和 AMD），加上常规矩阵中的 1 台，共 6 次冷启动、180 次测试执行。6 次使用同一对 APK，未经预热及作业重试，报告均为 4 个在线核心、16384 字节页、相同的起止 `system_server` PID，验收与清理时保存的崩溃日志均为空。应用 APK SHA-256 为 `396ad9e010f3a01d5f7ad0619d5c74a133542917f01805e4e6092587ba550690`。测试另外校验输入后的页签、凭据和按钮状态，以区分导航断言失败与进程崩溃；生产应用源码未改动。[5 次独立冷启动](https://github.com/Maximora-byte/swu-checkin/actions/runs/46650327924) · [常规矩阵的 16 KiB 作业](https://github.com/Maximora-byte/swu-checkin/actions/runs/46649678736/job/142652098296)
 
 ### Windows 本机构建与明确设备验收
 
