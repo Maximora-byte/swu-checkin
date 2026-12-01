@@ -13,6 +13,7 @@ from typing import Any
 from . import __version__
 from .desktop_errors import ERROR_MESSAGES, DesktopError, DesktopErrorCode
 from .models import CheckinResult
+from .time_utils import now_shanghai, today_shanghai
 
 LOCATION_WARNING = "本工具不测量真实 GPS；提交使用学校记录的固定寝室坐标，不代表您当前的位置。"
 MANUAL_CONFIRMATION = "本人当前在寝且符合学校规则，了解本工具不测量真实GPS"
@@ -96,149 +97,48 @@ def describe_result(value: object) -> str:
     return "操作完成"
 
 
-# Shared with the Android client's light theme so both front ends read as one product.
-_PALETTE = {
-    "brand": "#1F4A3A",
-    "brand_text": "#FFFFFF",
-    "brand_muted": "#CFE3D6",
-    "background": "#F3F6F2",
-    "card": "#FFFEFB",
-    "border": "#DDE5DC",
-    "text": "#1D3028",
-    "muted": "#5F6E64",
-    "primary": "#245C47",
-    "primary_active": "#1B4A39",
-    "primary_disabled": "#A8C2B4",
-    "secondary": "#E6EEE7",
-    "secondary_active": "#D5E3D8",
-    "caution": "#8A5A12",
-    "caution_bg": "#FFF1D6",
-    "caution_active": "#FFE3B0",
-    "caution_text": "#5E4313",
-    "error": "#AD3E38",
-    "error_bg": "#FFE9E5",
-    "done_bg": "#DDEEE3",
-    "busy_bg": "#FFEDCE",
-    "log_bg": "#F6F8F5",
-    "disabled_text": "#9AA69E",
-}
+@dataclass(frozen=True)
+class OverviewStatus:
+    title: str = "尚未查询"
+    detail: str = "查询学校服务，查看今天是否有待签到任务。"
+    tone: str = "primary"
+    pending: bool = False
 
 
-def _apply_styles(style: Any, family: str) -> None:
-    """Cross-platform ttk styling; ``clam`` honours colours on Windows and macOS alike."""
-
-    palette = _PALETTE
-    style.theme_use("clam")
-    base = (family, 10)
-    style.configure(".", font=base, background=palette["background"], foreground=palette["text"])
-    style.configure("Page.TFrame", background=palette["background"])
-    style.configure("Card.TFrame", background=palette["card"])
-    for name, background, foreground, font in (
-        ("HeaderCaption.TLabel", palette["brand"], palette["brand_muted"], (family, 9)),
-        ("HeaderTitle.TLabel", palette["brand"], palette["brand_text"], (family, 18, "bold")),
-        ("HeaderBody.TLabel", palette["brand"], palette["brand_muted"], (family, 10)),
-        ("CardTitle.TLabel", palette["card"], palette["text"], (family, 12, "bold")),
-        ("CardStrong.TLabel", palette["card"], palette["text"], (family, 10, "bold")),
-        ("CardMuted.TLabel", palette["card"], palette["muted"], (family, 9)),
-        ("Caution.TLabel", palette["caution_bg"], palette["caution_text"], (family, 10)),
-        ("CautionIcon.TLabel", palette["caution_bg"], palette["caution"], (family, 10, "bold")),
-    ):
-        style.configure(name, background=background, foreground=foreground, font=font)
-    for name, background, foreground in (
-        ("PillIdle.TLabel", "#2E5E4B", palette["brand_text"]),
-        ("PillBusy.TLabel", palette["busy_bg"], palette["caution_text"]),
-        ("PillDone.TLabel", palette["done_bg"], palette["primary"]),
-        ("PillError.TLabel", palette["error_bg"], palette["error"]),
-    ):
-        style.configure(name, background=background, foreground=foreground, font=(family, 10, "bold"), padding=(14, 6))
-
-    def button(name: str, background: str, foreground: str, active: str) -> None:
-        style.configure(
-            name,
-            background=background,
-            foreground=foreground,
-            bordercolor=background,
-            lightcolor=background,
-            darkcolor=background,
-            focuscolor=foreground,
-            relief="flat",
-            padding=(12, 6),
-            font=(family, 10, "bold"),
-        )
-        style.map(
-            name,
-            background=[("disabled", palette["secondary"]), ("pressed", active), ("active", active)],
-            bordercolor=[("disabled", palette["secondary"]), ("active", active)],
-            lightcolor=[("disabled", palette["secondary"]), ("active", active)],
-            darkcolor=[("disabled", palette["secondary"]), ("active", active)],
-            foreground=[("disabled", palette["disabled_text"])],
-        )
-
-    button("Primary.TButton", palette["primary"], palette["brand_text"], palette["primary_active"])
-    button("Secondary.TButton", palette["secondary"], palette["text"], palette["secondary_active"])
-    button("Caution.TButton", palette["caution_bg"], palette["caution_text"], palette["caution_active"])
-    style.configure(
-        "Field.TEntry",
-        fieldbackground=palette["card"],
-        foreground=palette["text"],
-        bordercolor=palette["border"],
-        lightcolor=palette["border"],
-        darkcolor=palette["border"],
-        insertcolor=palette["text"],
-        padding=(8, 4),
-    )
-    style.map(
-        "Field.TEntry",
-        bordercolor=[("focus", palette["primary"])],
-        lightcolor=[("focus", palette["primary"])],
-        fieldbackground=[("disabled", palette["log_bg"])],
-    )
-    for name in ("Card.TRadiobutton", "Card.TCheckbutton"):
-        style.configure(name, background=palette["card"], foreground=palette["text"], font=base)
-        style.map(
-            name,
-            background=[("active", palette["card"])],
-            foreground=[("disabled", palette["disabled_text"])],
-            indicatorcolor=[("selected", palette["primary"]), ("disabled", palette["secondary"])],
-        )
-    style.configure(
-        "Vertical.TScrollbar",
-        background=palette["secondary"],
-        troughcolor=palette["log_bg"],
-        bordercolor=palette["log_bg"],
-        arrowcolor=palette["muted"],
-        lightcolor=palette["secondary"],
-        darkcolor=palette["secondary"],
-    )
-
-
-def _card(parent: Any, title: str, *, pady: tuple[int, int] = (0, 0), expand: bool = False) -> Any:
-    """A bordered white card; returns the inner grid frame whose row 0 holds the title."""
-
-    import tkinter as tk
-    from tkinter import ttk
-
-    outer = tk.Frame(
-        parent,
-        background=_PALETTE["card"],
-        highlightthickness=1,
-        highlightbackground=_PALETTE["border"],
-        highlightcolor=_PALETTE["border"],
-    )
-    outer.pack(fill="both" if expand else "x", expand=expand, pady=pady)
-    inner = ttk.Frame(outer, style="Card.TFrame", padding=(18, 12, 18, 14))
-    inner.pack(fill="both", expand=True)
-    ttk.Label(inner, text=title, style="CardTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-    return inner
+def overview_result(mode: str, value: object) -> OverviewStatus:
+    if not isinstance(value, CheckinResult):
+        return OverviewStatus("查询失败" if mode == "probe" else "提交结果未确认", describe_result(value), "error")
+    names = {
+        "no_task": ("当前无待办", "primary"),
+        "success": ("已签到", "success"),
+        "already_checked_in": ("已签到", "success"),
+        "on_leave": ("请假中", "primary"),
+        "probe_pending": ("待签到", "caution_text"),
+        "login_failed": ("登录失败", "error"),
+        "data_error": ("查询失败" if mode == "probe" else "提交结果未确认", "error"),
+    }
+    title, tone = names[value.status]
+    return OverviewStatus(title, value.message, tone, value.status == "probe_pending")
 
 
 class DesktopApp:
     presentation = DesktopPresentation()
+    output: Any
+    schedule_toggle: Any
+    mode_controls: list[Any]
 
-    def __init__(self, root: Any, backend: Any, presentation: DesktopPresentation | None = None) -> None:
-        # The normal GUI and macOS offline self-test use this same window.
+    def __init__(
+        self,
+        root: Any,
+        backend: Any,
+        presentation: DesktopPresentation | None = None,
+        *,
+        dark: bool | None = None,
+    ) -> None:
         import tkinter as tk
-        from tkinter import messagebox, ttk
+        from tkinter import messagebox
+
+        from .desktop_ui import DesktopView
 
         self.presentation = presentation or self.presentation
         self.root = root
@@ -246,192 +146,47 @@ class DesktopApp:
         self.dialogs = messagebox
         self.controller = DesktopController()
         self.controls: list[Any] = []
-        family = self.presentation.font_family
-        root.title(f"SWU 查寝 {__version__} · MatchAll")
-        # macOS adds a keychain button row to the account card.
-        height = 740 if self.presentation.explicit_credentials else 700
-        root.geometry(f"960x{height}")
-        root.minsize(900, height - 40)
-        root.configure(background=_PALETTE["background"])
-        self._register_close_handlers()
-        _apply_styles(ttk.Style(root), family)
-
-        # Header band: brand, version and a live status pill.
-        header = tk.Frame(root, background=_PALETTE["brand"], padx=24, pady=14)
-        header.pack(fill="x")
-        heading = tk.Frame(header, background=_PALETTE["brand"])
-        heading.pack(side="left", fill="x", expand=True)
-        ttk.Label(heading, text="SWU 查寝 · MatchAll", style="HeaderCaption.TLabel").pack(anchor="w")
-        ttk.Label(heading, text="西南大学寝室签到助手", style="HeaderTitle.TLabel").pack(anchor="w", pady=(2, 2))
-        ttk.Label(
-            heading,
-            text=f"版本 {__version__}  ·  打开软件不会联网或提交签到。请先检测，再按需手动执行。",
-            style="HeaderBody.TLabel",
-        ).pack(anchor="w")
-        self.progress = tk.StringVar(value="就绪（未联网）")
-        self.status_pill = ttk.Label(header, textvariable=self.progress, style="PillIdle.TLabel")
-        self.status_pill.pack(side="right", anchor="center")
-        self.progress.trace_add("write", lambda *_args: self._refresh_status_pill())
-
-        body = ttk.Frame(root, style="Page.TFrame", padding=(20, 12, 20, 16))
-        body.pack(fill="both", expand=True)
-        warning = tk.Frame(body, background=_PALETTE["caution_bg"], padx=14, pady=7)
-        warning.pack(fill="x", pady=(0, 12))
-        ttk.Label(warning, text="注意", style="CautionIcon.TLabel").pack(side="left", anchor="n", padx=(0, 10))
-        ttk.Label(warning, text=LOCATION_WARNING, style="Caution.TLabel", wraplength=820).pack(
-            side="left", fill="x", expand=True
-        )
-
-        columns = ttk.Frame(body, style="Page.TFrame")
-        columns.pack(fill="both", expand=True)
-        columns.columnconfigure(0, weight=5, uniform="column")
-        columns.columnconfigure(1, weight=6, uniform="column")
-        columns.rowconfigure(0, weight=1)
-        left = ttk.Frame(columns, style="Page.TFrame")
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        right = ttk.Frame(columns, style="Page.TFrame")
-        right.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-
-        # Account card.
-        account = _card(left, "校园账号")
-        account.columnconfigure(0, weight=1)
-        self.username = tk.StringVar()
-        self.password = tk.StringVar()
-        row = 1
-        for label, variable, hidden in (("学号 / 账号", self.username, False), ("密码", self.password, True)):
-            ttk.Label(account, text=label, style="CardMuted.TLabel").grid(row=row, column=0, sticky="w")
-            entry = ttk.Entry(account, textvariable=variable, show="•" if hidden else "", style="Field.TEntry")
-            entry.grid(row=row + 1, column=0, sticky="ew", pady=(2, 8), ipady=1)
-            self.controls.append(entry)
-            row += 2
-        account_buttons = ttk.Frame(account, style="Card.TFrame")
-        account_buttons.grid(row=row, column=0, sticky="ew")
-        account_actions = [("保存账号", self.save_credentials)]
-        if self.presentation.explicit_credentials:
-            account_actions += [("读取已存账号", self.load_credentials), ("清除已存账号…", self.delete_credentials)]
-        account_buttons.columnconfigure((0, 1), weight=1, uniform="account")
-        for index, (text, command) in enumerate(account_actions):
-            # Save spans the first row; macOS keychain actions share the second.
-            button = ttk.Button(account_buttons, text=text, command=command, style="Secondary.TButton")
-            if index == 0:
-                button.grid(row=0, column=0, columnspan=2, sticky="ew")
-            else:
-                button.grid(row=1, column=index - 1, sticky="ew", pady=(6, 0), padx=(0, 3) if index == 1 else (3, 0))
-            self.controls.append(button)
-        ttk.Label(account, text=self.presentation.credential_notice, style="CardMuted.TLabel", wraplength=360).grid(
-            row=row + 1, column=0, sticky="w", pady=(8, 0)
-        )
-
-        # Primary actions card: read-only first, submission clearly separated.
-        actions = _card(left, "签到操作", pady=(12, 0))
-        actions.columnconfigure((0, 1), weight=1, uniform="action")
-        for index, (text, command, style) in enumerate(
-            (
-                ("只读检测", self.probe, "Primary.TButton"),
-                ("检测登录", self.diagnose, "Secondary.TButton"),
-                ("本地状态", self.local_status, "Secondary.TButton"),
-                ("手动签到…", self.check_in, "Caution.TButton"),
-            )
-        ):
-            button = ttk.Button(actions, text=text, command=command, style=style)
-            button.grid(
-                row=1 + index // 2,
-                column=index % 2,
-                sticky="ew",
-                padx=(0 if index % 2 == 0 else 4, 0 if index % 2 else 4),
-                pady=4,
-            )
-            self.controls.append(button)
-        ttk.Label(
-            actions,
-            text="检测不会提交签到；手动签到前会再次请你确认本人在寝。",
-            style="CardMuted.TLabel",
-            wraplength=340,
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
-
-        if self.presentation.scheduling:
-            schedule = _card(right, "Windows 每日计划任务（默认关闭）")
-            self.schedule = tk.BooleanVar(value=False)
-            self.schedule_mode = tk.StringVar(value="probe")
-            self.mode_controls: list[Any] = []
-            modes = ttk.Frame(schedule, style="Card.TFrame")
-            modes.grid(row=1, column=0, sticky="w")
-            for text, mode in (("只读检测（不提交）", "probe"), ("自动签到（会提交）", "checkin")):
-                control = ttk.Radiobutton(
-                    modes, text=text, variable=self.schedule_mode, value=mode, style="Card.TRadiobutton"
-                )
-                control.pack(side="left", padx=(0, 18))
-                self.controls.append(control)
-                self.mode_controls.append(control)
-            self.schedule_toggle = ttk.Checkbutton(
-                schedule,
-                text="启用每日计划任务",
-                variable=self.schedule,
-                command=self.change_schedule,
-                style="Card.TCheckbutton",
-            )
-            self.schedule_toggle.grid(row=2, column=0, sticky="w", pady=(8, 0))
-            self.controls.append(self.schedule_toggle)
-            self.schedule_status = tk.StringVar(value="计划任务状态未知（正在读取本地状态）")
-            ttk.Label(schedule, textvariable=self.schedule_status, style="CardStrong.TLabel").grid(
-                row=3, column=0, sticky="w", pady=(6, 0)
-            )
-            ttk.Label(
-                schedule,
-                text="北京时间每日 21:10、21:29、21:45 运行；电脑须开机联网且用户已登录，睡眠或关机时不保证运行。"
-                "切换模式前请先关闭任务，再选择模式并重新启用。计划任务需要先保存账号。",
-                style="CardMuted.TLabel",
-                wraplength=430,
-            ).grid(row=4, column=0, sticky="w", pady=(6, 0))
-        else:
-            notice = _card(right, "macOS 预览版")
-            ttk.Label(
-                notice,
-                text="仅支持手动操作；不创建后台任务或登录启动项。"
-                "未提供 Developer ID 签名和 Apple 公证；仍需真实 Mac 干净用户验收。",
-                style="CardMuted.TLabel",
-                wraplength=430,
-            ).grid(row=1, column=0, sticky="w")
-
-        log = _card(right, "运行记录", pady=(12, 0), expand=True)
-        log.columnconfigure(0, weight=1)
-        log.rowconfigure(1, weight=1)
-        self.output = tk.Text(
-            log,
-            height=9,
-            wrap="word",
-            state="disabled",
-            font=(family, 10),
-            background=_PALETTE["log_bg"],
-            foreground=_PALETTE["text"],
-            relief="flat",
-            borderwidth=0,
-            highlightthickness=0,
-            padx=10,
-            pady=8,
-            spacing1=2,
-            spacing3=2,
-        )
-        self.output.grid(row=1, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(log, orient="vertical", command=self.output.yview)
-        scrollbar.grid(row=1, column=1, sticky="ns")
-        self.output.configure(yscrollcommand=scrollbar.set)
+        self.username = tk.StringVar(master=root)
+        self.password = tk.StringVar(master=root)
+        self.progress = tk.StringVar(master=root)
+        self.schedule = tk.BooleanVar(master=root)
+        self.schedule_mode = tk.StringVar(master=root, value="probe")
+        self.schedule_status = tk.StringVar(master=root, value="正在读取本地状态")
+        self.mode_controls = []
+        self.overview = OverviewStatus()
+        self.day = today_shanghai()
         self.schedule_state_known = False
         self.current_schedule_mode: str | None = None
+        root.title(f"SWU 查寝 {__version__} · MatchAll")
+        root.geometry("1040x680")
+        root.minsize(400, 380)
+        self._register_close_handlers()
+        self.view = DesktopView(self, dark=dark)
+        self._last_inputs = ("", "")
+        self.username.trace_add("write", self._credentials_changed)
+        self.password.trace_add("write", self._credentials_changed)
         self._restore_local_state()
-        root.after(100, self._poll)
+        self._poll_id = root.after(100, self._poll)
+        root.bind("<Destroy>", self._cancel_poll, add="+")
 
-    def _refresh_status_pill(self) -> None:
-        text = self.progress.get()
-        if text.endswith("请稍候…"):
-            style = "PillBusy.TLabel"
-        elif text == "操作失败":
-            style = "PillError.TLabel"
-        elif text == "操作完成":
-            style = "PillDone.TLabel"
-        else:
-            style = "PillIdle.TLabel"
-        self.status_pill.configure(style=style)
+    def _cancel_poll(self, event: Any) -> None:
+        if event.widget is self.root:
+            self.root.after_cancel(self._poll_id)
+
+    def _credentials_changed(self, *_: str) -> None:
+        inputs = (self.username.get().strip(), self.password.get())
+        if inputs != self._last_inputs:
+            self._last_inputs = inputs
+            self._reset_overview()
+
+    def show_page(self, page: str) -> None:
+        self.view.show_page(page)
+
+    def _reset_overview(self) -> None:
+        self.overview = OverviewStatus()
+        self.view.last_time.set("暂无查询记录")
+        self.view.last_detail.set("查询或签到完成后在此显示。")
+        self.view.refresh()
 
     def _register_close_handlers(self) -> None:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -492,25 +247,50 @@ class DesktopApp:
             return None
         return username, password
 
-    def run(self, label: str, operation: Callable[[], Any], finish: Callable[[bool, Any], None] | None = None) -> None:
+    def run(
+        self,
+        label: str,
+        operation: Callable[[], Any],
+        finish: Callable[[bool, Any], None] | None = None,
+        *,
+        checkin_mode: str | None = None,
+    ) -> None:
+        operation_day = self.day
+
         def completed(success: bool, value: Any) -> None:
             for control in self.controls:
                 control.configure(state="normal")
-            self.progress.set("操作完成" if success else "操作失败")
+            if checkin_mode and self.day == operation_day:
+                self.overview = overview_result(checkin_mode, value)
+                action = "只读查询" if checkin_mode == "probe" else "手动签到"
+                self.view.last_time.set(f"{now_shanghai():%H:%M}  ·  {action}")
+                if isinstance(value, CheckinResult):
+                    self.view.last_detail.set(f"尝试次数   {value.attempts} 次\n响应耗时   {value.duration_ms} 毫秒")
+                else:
+                    self.view.last_detail.set(describe_result(value))
+            self.progress.set(describe_result(value) if not isinstance(value, tuple) else "已读取本地配置")
             self.append(describe_result(value))
             if finish:
                 finish(success, value)
             self._sync_schedule()
+            self.view.refresh()
 
         if self.controller.start(operation, completed):
             for control in self.controls:
                 control.configure(state="disabled")
+            if checkin_mode:
+                self.overview = OverviewStatus("正在查询" if checkin_mode == "probe" else "正在提交", label + "…")
+            self.view.refresh()
             self.progress.set(label + "，请稍候…")
             self.append(label + "…")
 
     def _poll(self) -> None:
+        today = today_shanghai()
+        if today != self.day:
+            self.day = today
+            self._reset_overview()
         self.controller.poll()
-        self.root.after(100, self._poll)
+        self._poll_id = self.root.after(100, self._poll)
 
     def save_credentials(self) -> None:
         if self.controller.busy or not (credentials := self._credentials()):
@@ -569,10 +349,12 @@ class DesktopApp:
     def probe(self) -> None:
         if self.controller.busy or not (credentials := self._credentials()):
             return
-        self.run("检测签到状态（只读）", lambda: self.backend.probe(*credentials))
+        self.run("检测签到状态（只读）", lambda: self.backend.probe(*credentials), checkin_mode="probe")
 
     def check_in(self) -> None:
-        if self.controller.busy or not (credentials := self._credentials()):
+        if self.controller.busy or not self.overview.pending or self.day != today_shanghai():
+            return
+        if not (credentials := self._credentials()):
             return
         if not self.dialogs.askyesno(
             "确认手动签到",
@@ -582,11 +364,17 @@ class DesktopApp:
         ):
             return
 
+        # Native confirmation dialogs run a nested event loop and can cross midnight.
+        if self.day != today_shanghai() or not self.overview.pending:
+            return
+
         def finished(success: bool, _value: Any) -> None:
             if success and isinstance(self.backend.last_warning, str) and self.backend.last_warning:
                 self.append(self.backend.last_warning)
 
-        self.run("提交签到，请勿关闭窗口", lambda: self.backend.check_in(*credentials), finished)
+        self.run(
+            "提交签到，请勿关闭窗口", lambda: self.backend.check_in(*credentials), finished, checkin_mode="checkin"
+        )
 
     def local_status(self) -> None:
         self.run("读取本地状态", self.backend.status_text)

@@ -41,9 +41,11 @@ class CheckinUiTest {
             CheckinController.useSyntheticClient(adapter)
         }
         try {
+            compose.onNodeWithTag("primary-action").performClick()
             compose.onNodeWithTag("username").performTextInput("synthetic-user")
             compose.onNodeWithTag("password").performTextInput("synthetic-password")
-            compose.onNodeWithText("手动签到").assertIsNotEnabled()
+            compose.onNodeWithTag("nav-home").performClick()
+            compose.onNodeWithText("手动签到").assertDoesNotExist()
             compose.onNodeWithText("查询今日状态").performScrollTo().performClick()
             Log.i("ManualUiTest", "waiting for captcha")
             compose.waitUntil(15_000) { CheckinController.busy || CheckinController.captcha.pending != null }
@@ -66,13 +68,22 @@ class CheckinUiTest {
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertEquals("签到成功，服务端已确认。", CheckinController.result)
             assertEquals(1, backend.get("submissions")!!.toInt())
-            compose.onNodeWithText("手动签到").assertIsNotEnabled()
+            compose.onNodeWithText("手动签到").assertDoesNotExist()
             compose.onNodeWithText("查询今日状态").performScrollTo().performClick()
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertEquals("今日已签到。", CheckinController.result)
+            compose.onNodeWithTag("nav-more").performClick()
             compose.onNodeWithText("只读诊断").performScrollTo().performClick()
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertFalse(CheckinController.result.contains("未通过"))
+            assertEquals(1, backend.get("submissions")!!.toInt())
+            compose.onNodeWithTag("nav-home").performClick()
+            compose.onNodeWithText("今日已签到").assertExists()
+            python.getModule("builtins").callAttr("setattr", backend, "state", "no_task")
+            compose.onNodeWithTag("primary-action").performClick()
+            compose.waitUntil(120_000) { CheckinController.status == DayStatus.NoTask }
+            compose.onNodeWithText("当前无待办").assertExists()
+            compose.onNodeWithText("今日已签到").assertDoesNotExist()
             assertEquals(1, backend.get("submissions")!!.toInt())
             adapter.callAttr("clear")
             compose.onNodeWithText("查询今日状态").performScrollTo().performClick()

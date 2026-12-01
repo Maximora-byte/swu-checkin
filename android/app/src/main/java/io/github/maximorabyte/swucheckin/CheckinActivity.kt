@@ -6,6 +6,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +36,7 @@ class CheckinActivity : ComponentActivity() {
                     var usage by remember { mutableStateOf(false) }
                     CheckinScreen(
                         state = CheckinUiState(state.username, state.password, state.remember,
-                            state.busy, state.pending, state.result),
+                            state.busy, state.checking, state.status, state.result, state.statusDay, state.resultTime),
                         actions = CheckinUiActions(
                             editUsername = state::editUsername, editPassword = state::editPassword,
                             rememberAccount = { state.setRemember(applicationContext, it) },
@@ -50,13 +52,13 @@ class CheckinActivity : ComponentActivity() {
                     if (usage) AlertDialog(
                         onDismissRequest = { usage = false },
                         icon = { SwuIcon(R.drawable.ic_info) }, title = { Text("使用前请了解") },
-                        text = { Text("开发者：MatchAll\n版本：${BuildConfig.VERSION_NAME}\n\n查询和只读诊断不会提交签到。\n\n手动签到会沿用学校返回的宿舍坐标，不读取手机 GPS，也不能证明本人在寝。请只在本人在寝且符合学校规定时提交。\n\n账号保存使用本设备的加密密钥；关闭保存或清除账号会删除已保存记录。") },
+                        text = { Text(modifier = Modifier.verticalScroll(rememberScrollState()), text = "开发者：MatchAll\n版本：${BuildConfig.VERSION_NAME}\n\n查询和只读诊断不会提交签到。\n\n手动签到会沿用学校返回的宿舍坐标，不读取手机 GPS，也不能证明本人在寝。请只在本人在寝且符合学校规定时提交。\n\n账号保存使用本设备的加密密钥；关闭保存或清除账号会删除已保存记录。") },
                         confirmButton = { TextButton(onClick = { usage = false }) { Text("知道了") } },
                     )
                     if (confirming) AlertDialog(
                         onDismissRequest = { confirming = false },
                         icon = { SwuIcon(R.drawable.ic_check) }, title = { Text("确认本次签到") },
-                        text = { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text("本次会向学校提交一次签到，并查询确认结果。使用学校宿舍坐标，不读取手机 GPS。")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(present, { present = it }, modifier = Modifier.testTag("present"))
@@ -74,7 +76,7 @@ class CheckinActivity : ComponentActivity() {
                         var answer by remember(challenge) { mutableStateOf("") }
                         AlertDialog(onDismissRequest = state::cancel,
                             icon = { SwuIcon(R.drawable.ic_lock) }, title = { Text("填写当前验证码") },
-                            text = { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 Surface(shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant) {
                                     Image(challenge.image.asImageBitmap(), contentDescription = "当前登录会话验证码",

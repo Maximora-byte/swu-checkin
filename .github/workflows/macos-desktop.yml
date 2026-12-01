@@ -44,13 +44,26 @@ jobs:
         with:
           version: '0.12.15'
           enable-cache: false
-      - name: Check native architecture and run unit tests
+      - name: Prepare native architecture and test environment
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           python -c 'import os, platform, tkinter; assert platform.machine() == os.environ["EXPECTED_ARCH"]; tkinter.Tcl()'
           uv sync --locked --all-groups --python "$(command -v python)"
-          uv run --locked pytest -q
+      - name: Capture native desktop overview screenshots
+        run: |
+          for variant in light dark narrow; do
+            uv run --locked python scripts/capture_desktop_preview.py "$variant" "build/ui-review/macos-$variant.png"
+          done
+      - name: Upload native desktop UI evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swu-checkin-macos-ui-${{ matrix.arch }}-${{ inputs.ref || github.sha }}
+          path: build/ui-review/macos-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run native unit tests
+        run: uv run --locked pytest -q
       - name: Audit platform-selected production dependencies
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt \

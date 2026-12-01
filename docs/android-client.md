@@ -2,6 +2,8 @@
 
 Android 客户端已经接入仓库原有认证与签到核心。打开应用不会联网，也不会自动读取账号或签到。需要网络时由你主动点击查询、诊断或确认提交。
 
+开发分支的首页按北京时间显示今日状态。首次使用，在「账号」填写信息，再回「概览」查询；「更多」收纳只读诊断、运行环境和使用说明。宽屏将底部导航移至左侧。下方下载信息对应已发布版本。
+
 ## 安装与使用
 
 最低 Android 7.0 / API24，仅支持 arm64-v8a 和 x86_64 的 64 位设备。开发者为 **MatchAll**，当前版本 **1.1.4 / versionCode=10**，下载 `SWUCheckin-1.1.4-android.apk`，见 [v2.4.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。手机安装即可使用，无需 Python、SDK 或电脑；首次使用自己输入校园账号，出现验证码时自行填写。采用浅深色卡片界面与原创矢量图标，正式包名 io.github.maximorabyte.swucheckin、持久证书均保持连续。
