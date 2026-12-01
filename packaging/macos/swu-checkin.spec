@@ -8,6 +8,7 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 root = Path(SPECPATH).parents[1]
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 datas = [(str(root / "LICENSE"), "."), (str(root / "docs/macos-desktop.md"), "."), (str(root / "build/macos/metadata"), "build-info")]
+datas.append((str(root / "src/swu_checkin/assets"), "swu_checkin/assets"))
 binaries = []
 hiddenimports = ["tkinter", "tkinter.ttk", "tkinter.messagebox", "_tkinter"]
 for package in ("ddddocr", "onnxruntime", "cv2", "numpy", "certifi"):
@@ -43,6 +44,7 @@ coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SWUChecki
 app = BUNDLE(
     coll,
     name="SWUCheckin.app",
+    icon=str(root / "src/swu_checkin/assets/app_icon.png"),
     bundle_identifier="io.github.maximora-byte.swu-checkin.preview",
     info_plist={
         "CFBundleDisplayName": "SWU Check-in Preview",

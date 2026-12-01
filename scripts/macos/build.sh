@@ -39,6 +39,9 @@ assert subprocess.check_output(['lipo', '-archs', str(exe)], text=True).strip() 
 signature = subprocess.run(['codesign', '--display', '--verbose=4', str(app)], check=True, capture_output=True, text=True)
 assert 'Signature=adhoc' in signature.stderr
 resources = app / 'Contents/Resources'
+for name in ('campus_scene.png', 'app_icon.png'):
+    packaged = resources / 'swu_checkin/assets' / name
+    assert packaged.read_bytes() == (pathlib.Path('src/swu_checkin/assets') / name).read_bytes(), name
 info = resources / 'build-info'
 assert not (resources / 'LICENSE').is_symlink()
 assert not info.is_symlink()

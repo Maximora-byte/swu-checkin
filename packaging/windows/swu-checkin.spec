@@ -8,6 +8,7 @@ datas = [
     (str(root / "LICENSE"), "."),
     (str(root / "build/windows/metadata"), "build-info"),
 ]
+datas.append((str(root / "src/swu_checkin/assets"), "swu_checkin/assets"))
 binaries = []
 hiddenimports = ["msvcrt", "tkinter", "tkinter.ttk", "tkinter.messagebox", "_tkinter"]
 for package in ("ddddocr", "onnxruntime", "cv2", "numpy", "tzdata", "certifi"):
@@ -40,6 +41,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="SWUCheckin",
+    icon=str(root / "src/swu_checkin/assets/app_icon.png"),
     version=str(root / "build/windows/metadata/VERSION-INFO.txt"),
     debug=False,
     bootloader_ignore_signals=False,

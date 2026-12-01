@@ -94,6 +94,11 @@ print("Local task query: definite absence verified; no task created")
     Assert-Exit 'PyInstaller build'
     $App = Join-Path $Dist 'SWUCheckin\SWUCheckin.exe'
     if (-not (Test-Path -LiteralPath $App -PathType Leaf)) { throw 'Frozen application was not produced.' }
+    foreach ($Name in @('campus_scene.png', 'app_icon.png')) {
+        $ExpectedAsset = Get-FileHash -LiteralPath (Join-Path $Root "src/swu_checkin/assets/$Name")
+        $PackagedAsset = Get-FileHash -LiteralPath (Join-Path $Dist "SWUCheckin/_internal/swu_checkin/assets/$Name")
+        if ($PackagedAsset.Hash -ne $ExpectedAsset.Hash) { throw "Frozen image differs from source: $Name" }
+    }
     # Start-Process -PassThru avoids the windowed-executable asynchronous exit-code
     # behavior of PowerShell. This exercises only synthetic offline resources.
     $Smoke = Start-Process -FilePath $App -ArgumentList '--self-test' -WindowStyle Hidden -PassThru

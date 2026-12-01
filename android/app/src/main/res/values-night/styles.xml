@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="CheckinWindow" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101821</item>
+        <item name="android:colorBackground">#101821</item>
+    </style>
+</resources>

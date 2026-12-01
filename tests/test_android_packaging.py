@@ -200,6 +200,9 @@ def test_design_preview_checks_navigation_geometry_and_rendered_card(wide):
     ElementTree.SubElement(
         root, "node", {"resource-id": "primary-action", "bounds": "[40,20][90,30]", "package": preview.PACKAGE}
     )
+    ElementTree.SubElement(
+        root, "node", {"resource-id": "campus-art", "bounds": "[92,10][113,30]", "package": preview.PACKAGE}
+    )
     ElementTree.SubElement(root, "node", text="今日待签到", package=preview.PACKAGE)
     xml = ElementTree.tostring(root, encoding="unicode")
     image = Image.new("RGB", (128, 88), "white")
@@ -212,6 +215,9 @@ def test_design_preview_checks_navigation_geometry_and_rendered_card(wide):
     with pytest.raises(ValueError, match="No visible status"):
         verify()
     ImageDraw.Draw(image).rectangle((40, 12, 78, 20), fill="navy")
+    with pytest.raises(ValueError, match="Campus illustration"):
+        verify()
+    ImageDraw.Draw(image).rectangle((96, 14, 106, 24), fill="navy")
     verify()
     with pytest.raises(ValueError, match="navigation rail"):
         verify(rail=not wide)

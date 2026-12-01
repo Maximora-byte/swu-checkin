@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from xml.etree import ElementTree
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 PACKAGE = "io.github.maximorabyte.swucheckin.feasibility"
 ACTIVITY = f"{PACKAGE}/io.github.maximorabyte.swucheckin.DesignPreviewActivity"
@@ -67,6 +67,15 @@ def verify_preview(xml: str, png: bytes, *, dark: bool, wide: bool, size: str) -
     background = samples.index(max(samples))
     if sum(count for value, count in enumerate(samples) if abs(value - background) > 40) < sum(samples) * 0.002:
         raise ValueError("No visible status content inside the status card")
+
+    artwork = image.crop(bounds("campus-art")).convert("L")
+    artwork.thumbnail((160, 100))
+    # Exclude the filter's outside border. An empty gradient lacks the interior
+    # edges formed by the campus illustration even if the surrounding text renders.
+    edges = artwork.filter(ImageFilter.FIND_EDGES).crop((1, 1, artwork.width - 1, artwork.height - 1))
+    counts = edges.histogram()
+    if sum(counts[24:]) < max(1, sum(counts) * 0.008):
+        raise ValueError("Campus illustration is missing from its rendered region")
 
 
 def capture(adb: str, serial: str, output: Path) -> None:
