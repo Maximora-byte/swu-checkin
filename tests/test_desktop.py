@@ -153,7 +153,7 @@ def test_accepted_manual_confirmation_submits_once(app):
     app.dialogs.askyesno.return_value = True
     app.check_in()
     app.run.call_args.args[1]()
-    app.backend.check_in.assert_called_once_with("student", "private-password")
+    app.backend.check_in.assert_called_once_with("student", "private-password", confirmed_day=app.day)
     app.backend.save_credentials.assert_not_called()
 
 
@@ -577,6 +577,7 @@ def test_midnight_invalidates_pending_result_and_inflight_query(live_app, monkey
     event = app.controller.events.get(timeout=3)
     app.controller.events.put(event)
     monkeypatch.setattr(desktop, "today_shanghai", lambda: "2099-01-02")
+    app.root.after_cancel(app._poll_id)
     app._poll()
     assert app.overview.title == "尚未查询"
     assert app.view.last_time.get() == "暂无查询记录"
@@ -607,3 +608,131 @@ def test_confirmation_cannot_submit_an_expired_task(app, monkeypatch):
     app.dialogs.askyesno.return_value = True
     app.check_in()
     app.run.assert_not_called()
+
+
+@pytest.mark.parametrize("failed", ["credentials", "schedule"])
+def test_failed_local_read_preserves_the_independent_result(live_app, failed):
+    app = live_app
+    app.username.set("")
+    app.password.set("")
+    app.backend.load_credentials.return_value = ("restored", "saved-secret")
+    app.backend.schedule_mode.return_value = "checkin"
+    if failed == "credentials":
+        app.backend.load_credentials.side_effect = desktop.DesktopError(DesktopErrorCode.CREDENTIAL_LOAD_FAILED)
+    else:
+        app.backend.schedule_mode.side_effect = RuntimeError("server-secret")
+    app._restore_local_state()
+    settle_worker(app)
+    if failed == "credentials":
+        assert app.schedule_state_known and app.schedule.get()
+        assert app.current_schedule_mode == "checkin"
+        assert app.username.get() == ""
+    else:
+        assert app.username.get() == "restored"
+        assert not app.schedule_state_known and app.schedule_toggle.instate(["disabled"])
+        app.backend.schedule_mode.side_effect = None
+        app.backend.status_text.return_value = "尚无本地正式签到记录"
+        app.local_status()
+        settle_worker(app)
+        assert app.schedule_state_known and app.current_schedule_mode == "checkin"
+    log = app.output.get("1.0", "end")
+    assert "saved-secret" not in log and "server-secret" not in log
+    app.backend.check_in.assert_not_called()
+    app.backend.set_schedule.assert_not_called()
+
+
+def test_switching_accounts_clears_current_feedback_and_rejects_old_completion(live_app):
+    app = live_app
+    app.backend.probe.return_value = CheckinResult.from_status(
+        CheckinStatus.PROBE_PENDING, attempts=1, duration_ms=1, mode="probe"
+    )
+    app.probe()
+    settle_worker(app)
+    assert "待签到" in app.progress.get()
+    app.username.set("different-user")
+    assert not app.progress.get()
+    app.probe()
+    app.username.set("third-user")
+    settle_worker(app)
+    assert not app.overview.pending
+    assert app.view.last_time.get() == "暂无查询记录"
+    assert "待签到" not in app.progress.get()
+
+
+def test_schedule_toggle_stays_disabled_if_refreshed_while_busy(live_app):
+    app = live_app
+    app.backend.diagnose.return_value = True
+    app.diagnose()
+    app.change_schedule()
+    assert app.schedule_toggle.instate(["disabled"])
+    assert all(control.instate(["disabled"]) for control in app.mode_controls)
+    settle_worker(app)
+    assert not app.schedule_toggle.instate(["disabled"])
+    app.backend.set_schedule.assert_not_called()
+
+
+def test_keychain_read_reports_result_even_for_same_account(live_app):
+    app = live_app
+    app.presentation = desktop.MACOS_PRESENTATION
+    app.load_credentials()
+    settle_worker(app)
+    assert app.progress.get() == "已读取钥匙串账号（未联网）。"
+    app.backend.load_credentials.return_value = None
+    app.load_credentials()
+    settle_worker(app)
+    assert app.progress.get() == "钥匙串中尚无已存账号。"
+    assert "synthetic" not in app.output.get("1.0", "end")
+
+
+@pytest.mark.parametrize("cross_midnight", [False, True])
+def test_confirmed_desktop_day_is_checked_at_business_submit(app, tmp_path, monkeypatch, cross_midnight):
+    from swu_checkin import desktop_operations, service
+    from swu_checkin.api_models import CheckinSubmission, DormitoryInfo, PendingTransition, StudentProfile
+
+    day = {"value": "2026-12-01"}
+    for module in (desktop, desktop_operations, service):
+        monkeypatch.setattr(module, "today_shanghai", lambda: day["value"], raising=False)
+    monkeypatch.delenv("SWUDK_PROBE_ONLY", raising=False)
+    app.day = day["value"]
+    app.backend = desktop_operations.DesktopOperations(tmp_path)
+    app.dialogs.askyesno.return_value = True
+    client = Mock()
+    client.submit_checkin_form.return_value = {"code": 0, "success": True}
+    submission = CheckinSubmission(
+        StudentProfile("student"), DormitoryInfo(29.0, 106.0, "test", "01"), PendingTransition("id", "form")
+    )
+
+    def retry_sleep(_delay):
+        if cross_midnight:
+            day["value"] = "2026-12-02"
+
+    monkeypatch.setattr(app.backend, "_options", lambda: {"sleep": retry_sleep, "diagnostic": lambda _: None})
+    monkeypatch.setattr(desktop_operations.formal_execution, "execute_formal_checkin_with_lock", lambda fn: fn())
+    monkeypatch.setattr(
+        service.CheckinService,
+        "_prepare_pre_submit",
+        Mock(side_effect=[(CheckinStatus.NO_TASK, client, None), (None, client, submission)]),
+    )
+    app.check_in()
+    perform = app.run.call_args.args[1]
+    if cross_midnight:
+        with pytest.raises(desktop.DesktopError) as stopped:
+            perform()
+        assert stopped.value.code is DesktopErrorCode.CONFIRMATION_EXPIRED
+        client.submit_checkin_form.assert_not_called()
+        assert not (tmp_path / "status.json").exists()
+    else:
+        assert perform().code == CheckinStatus.SUCCESS
+        client.submit_checkin_form.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("username", "password", "summary"),
+    [("student", "", "待补全"), ("", "test-secret", "待补全"), ("", "", "尚未填写")],
+)
+def test_partial_credentials_do_not_report_a_ready_account(live_app, username, password, summary):
+    app = live_app
+    app.username.set(username)
+    app.password.set(password)
+    assert app.view.account_summary.get() == summary
+    assert app.view.primary["text"] == "填写校园账号"

@@ -11,6 +11,7 @@ from .desktop_errors import DesktopError, DesktopErrorCode
 from .models import CheckinResult
 from .service import CheckinService, run_checkin, run_probe
 from .storage import load_run_status, record_run_status
+from .time_utils import today_shanghai
 from .token_store import TokenStore
 
 
@@ -39,13 +40,21 @@ class DesktopOperations:
     def probe(self, username: str, password: str) -> CheckinResult:
         return run_probe(username, password, 10, **self._options())
 
-    def check_in(self, username: str, password: str) -> CheckinResult:
+    def check_in(self, username: str, password: str, *, confirmed_day: str | None = None) -> CheckinResult:
         if os.getenv("SWUDK_PROBE_ONLY") == "1":
             raise DesktopError(DesktopErrorCode.READONLY_ENABLED)
 
         # The same OS lock and default path as cli.main; direct GUI calls cannot bypass it.
         def execute() -> CheckinResult:
-            result = run_checkin(username, password, 10, **self._options())
+            options = self._options()
+            if confirmed_day is not None:
+
+                def verify_confirmation() -> None:
+                    if today_shanghai() != confirmed_day:
+                        raise DesktopError(DesktopErrorCode.CONFIRMATION_EXPIRED)
+
+                options["before_submit"] = verify_confirmation
+            result = run_checkin(username, password, 10, **options)
             self.last_warning = ""
             try:
                 record_run_status(str(self.root / "status.json"), result.code)

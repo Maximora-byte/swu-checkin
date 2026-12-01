@@ -324,6 +324,7 @@ def build_checkin_payload(ctx: CheckinContext) -> dict[str, object]:
 
 
 class ServiceOptions(TypedDict, total=False):
+    before_submit: Callable[[], None]
     token_provider: Callable[[str, str, int], str]
     client_factory: Callable[[str, int], SwuClient]
     sleep: Callable[[float], None]
@@ -352,6 +353,7 @@ class CheckinService:
         timeout: int = 10,
         token_provider: Callable[[str, str, int], str] | None = None,
         client_factory: Callable[[str, int], SwuClient] | None = None,
+        before_submit: Callable[[], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.perf_counter,
         diagnostic: Callable[[str], None] = print,
@@ -360,6 +362,7 @@ class CheckinService:
     ):
         self.timeout = timeout
         self._token_provider = token_provider or authenticate_token
+        self._before_submit = before_submit
         self._client_factory = client_factory or (lambda token, timeout: SwuClient(token, timeout))
         self._sleep = sleep
         self._clock = clock
@@ -584,6 +587,8 @@ class CheckinService:
 
     def _submit_checkin(self, client: SwuClient, submission: CheckinSubmission) -> CheckinStatus:
         payload = _build_typed_checkin_payload(submission)
+        if self._before_submit is not None:
+            self._before_submit()
         try:
             response_payload = client.submit_checkin_form(form_id=submission.transition.form_id, payload=payload)
         except requests.exceptions.RequestException as error:

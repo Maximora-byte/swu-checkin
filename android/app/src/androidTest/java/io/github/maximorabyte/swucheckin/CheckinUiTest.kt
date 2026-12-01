@@ -33,6 +33,10 @@ class CheckinUiTest {
         val script = InstrumentationRegistry.getInstrumentation().context.assets.open("android_demo.py").bufferedReader().use { it.readText() }
         val globals = python.getModule("__main__").get("__dict__")!!
         python.getModule("builtins").callAttr("exec", script, globals)
+        val midnight = python.getModule("__main__").callAttr("midnight_submission",
+            File(context.noBackupFilesDir, "synthetic-midnight.lock").absolutePath).asList()
+        assertEquals("confirmation_expired", midnight[0].toString())
+        assertEquals(0, midnight[1].toInt())
         val adapter = python.getModule("__main__").callAttr("make_android_demo", CheckinController.captcha,
             File(context.noBackupFilesDir, "synthetic-ui.lock").absolutePath)
         val backend: PyObject = adapter.get("demo_backend")!!
@@ -43,6 +47,9 @@ class CheckinUiTest {
         try {
             compose.onNodeWithTag("primary-action").performClick()
             compose.onNodeWithTag("username").performTextInput("synthetic-user")
+            compose.onNodeWithTag("nav-home").performClick()
+            compose.onNodeWithText("待补全").assertExists()
+            compose.onNodeWithTag("nav-account").performClick()
             compose.onNodeWithTag("password").performTextInput("synthetic-password")
             compose.onNodeWithTag("nav-home").performClick()
             compose.onNodeWithText("手动签到").assertDoesNotExist()

@@ -19,6 +19,7 @@ class DesktopErrorCode(Enum):
     CREDENTIAL_SAVE_FAILED = "credential_save_failed"
     CREDENTIAL_LOAD_FAILED = "credential_load_failed"
     READONLY_ENABLED = "readonly_enabled"
+    CONFIRMATION_EXPIRED = "confirmation_expired"
     TASK_WINDOWS_REQUIRED = "task_windows_required"
     CONFIG_DAMAGED = "config_damaged"
     CONFIG_INVALID = "config_invalid"
@@ -50,6 +51,7 @@ ERROR_MESSAGES = MappingProxyType(
         DesktopErrorCode.SCHEDULE_ACTIVE: "请先关闭定时任务，再修改已保存账号，修改后重新检测并启用。",
         DesktopErrorCode.CREDENTIAL_SAVE_FAILED: "无法安全保存凭据；请检查本地用户目录与 Windows DPAPI。",
         DesktopErrorCode.CREDENTIAL_LOAD_FAILED: "保存的凭据无法解密或已损坏，请在此 Windows 用户下重新保存。",
+        DesktopErrorCode.CONFIRMATION_EXPIRED: "已跨过北京时间午夜，本次确认已过期。请重新查询当天任务，再确认签到。",
         DesktopErrorCode.READONLY_ENABLED: "只读安全开关已启用，不能正式签到。",
         DesktopErrorCode.TASK_WINDOWS_REQUIRED: "计划任务仅支持 Windows。",
         DesktopErrorCode.CONFIG_DAMAGED: "定时配置已损坏，请重新设置。",

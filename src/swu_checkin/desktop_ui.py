@@ -633,13 +633,20 @@ class DesktopView:
         app = self.app
         current = now_shanghai()
         self.date.configure(text=f"{current.month}月{current.day}日  ·  星期{'一二三四五六日'[current.weekday()]}")
-        self.account_summary.set("已填写账号" if app.username.get().strip() else "尚未填写")
+        username, password = app.username.get().strip(), app.password.get()
+        credentials_ready = bool(username and password)
+        if credentials_ready:
+            self.account_summary.set("已填写")
+        elif username or password:
+            self.account_summary.set("待补全")
+        else:
+            self.account_summary.set("尚未填写")
         state = app.overview
         self.state_label.configure(image=self.status_icons[state.tone], fg=self.colors[state.tone])
         self.status.configure(text=state.title)
         self.detail.configure(text=state.detail)
         self.requery.pack_forget()
-        if not (app.username.get().strip() and app.password.get()):
+        if not credentials_ready:
             self.primary.configure(text="填写校园账号", command=lambda: self.show_page("account"))
         elif state.pending:
             self.primary.configure(text="手动签到…", command=app.check_in)

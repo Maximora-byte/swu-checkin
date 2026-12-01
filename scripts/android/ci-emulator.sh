@@ -50,16 +50,16 @@ emulator_pid=$!
 cleanup() {
   # Disposable emulator only, with no credentials or school responses. Preserve
   # startup/crash evidence even if instrumentation never reaches the first test.
-  adb logcat -d -b crash > android/evidence/android-crash.log 2>&1 || true
-  adb logcat -d -b all -v threadtime > android/evidence/system-logcat.txt 2>&1 || true
-  adb logcat -d -s AndroidRuntime:E python.stderr:E > android/evidence/runtime-errors.log 2>&1 || true
-  adb emu kill >/dev/null 2>&1 || true
+  timeout --kill-after=5s 30s adb logcat -d -b crash > android/evidence/android-crash.log 2>&1 || true
+  timeout --kill-after=5s 30s adb logcat -d -b all -v threadtime > android/evidence/system-logcat.txt 2>&1 || true
+  timeout --kill-after=5s 30s adb logcat -d -s AndroidRuntime:E python.stderr:E > android/evidence/runtime-errors.log 2>&1 || true
+  timeout --kill-after=5s 10s adb emu kill >/dev/null 2>&1 || true
   kill "$emulator_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
 ready=false
 for _ in $(seq 1 180); do
-  if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+  if [[ "$(timeout --kill-after=2s 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
     ready=true
     break
   fi
@@ -90,7 +90,7 @@ app_id=io.github.maximorabyte.swucheckin.feasibility
 if [[ "$api:$page_size" == 35:4096 ]]; then
   adb shell wm density > android/evidence/preview-display-density.txt
   grep -q 'Physical density: 400' android/evidence/preview-display-density.txt
-  adb install "$apk"
+  timeout --verbose --kill-after=5s 120s adb install "$apk"
   python3 -m venv "$RUNNER_TEMP/swu-preview-env"
   "$RUNNER_TEMP/swu-preview-env/bin/python" -m pip install --disable-pip-version-check Pillow==13.0.0
   "$RUNNER_TEMP/swu-preview-env/bin/python" scripts/android/capture_design_previews.py \
@@ -99,11 +99,11 @@ if [[ "$api:$page_size" == 35:4096 ]]; then
   adb shell dumpsys notification | grep -E 'NotificationRecord\(|smallIcon=|mSmallIcon=|^[[:space:]]+icon=Icon' \
     > android/evidence/preview-notification-icons.txt || true
   # Give the installation lifecycle tests a genuinely fresh app after the preview.
-  adb uninstall "$app_id"
+  timeout --verbose --kill-after=5s 120s adb uninstall "$app_id"
 fi
 
-adb install "$apk"
-adb install "$tests"
+timeout --verbose --kill-after=5s 120s adb install "$apk"
+timeout --verbose --kill-after=5s 120s adb install "$tests"
 run_tests() {
   adb shell am instrument -w -r "$app_id.test/androidx.test.runner.AndroidJUnitRunner" \
     | tee "android/evidence/instrumentation-$1.txt"
@@ -112,7 +112,7 @@ run_tests() {
 run_tests fresh-install
 # Same-version replacement exercises preservation of app-private data; it is
 # not a claim of a production-version migration test.
-adb install -r "$apk"
+timeout --verbose --kill-after=5s 120s adb install -r "$apk"
 run_tests replacement-install
 adb shell pm clear "$app_id"
 run_tests cleared-data

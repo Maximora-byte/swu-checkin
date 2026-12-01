@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
+from swu_checkin import time_utils
 from swu_checkin.auth import AuthError
 from swu_checkin.client import SwuClient
 from swu_checkin.login import authenticate_token
@@ -36,6 +37,15 @@ class MemoryTokens:
 
 class OperationCancelled(Exception):
     """A fixed internal signal; never carries input or server response data."""
+
+
+class ConfirmationExpired(Exception):
+    """The user's Shanghai calendar date changed before the submission."""
+
+
+def _shanghai_day() -> int:
+    # Same Shanghai epoch-day representation as the Kotlin UI's consent record.
+    return (time_utils.epoch_milliseconds() + 8 * 3_600_000) // 86_400_000
 
 
 class AndroidClient:
@@ -81,13 +91,21 @@ class AndroidClient:
         self.tokens.values.clear()
         self._fingerprint = None
 
-    def run(self, operation: str, username: str, password: str, confirmed: bool = False) -> str:
+    def run(
+        self, operation: str, username: str, password: str, confirmed: bool = False, confirmation_day: int | None = None
+    ) -> str:
         if operation not in {"probe", "diagnose", "checkin"}:
             return self._error("invalid_operation")
         if not username or not password or len(username) > 128 or len(password) > 1024:
             return self._error("invalid_credentials")
         if operation == "checkin" and confirmed is not True:
             return self._error("confirmation_required")
+        if operation == "checkin":
+            current_day = _shanghai_day()
+            if confirmation_day is None:
+                confirmation_day = current_day
+            elif confirmation_day != current_day:
+                return self._error("confirmation_expired")
         if self._cancelled():
             return self._error("cancelled")
         try:
@@ -109,6 +127,8 @@ class AndroidClient:
                         def submit_checkin_form(self, *, form_id: str | int, payload: dict[str, object]) -> object:
                             if not allowed_submit or owner._cancelled():
                                 raise OperationCancelled
+                            if confirmation_day != _shanghai_day():
+                                raise ConfirmationExpired
                             return client.submit_checkin_form(form_id=form_id, payload=payload)
 
                     return cast(SwuClient, GuardedClient())
@@ -131,6 +151,8 @@ class AndroidClient:
                 return result if not self._cancelled() else self._error("cancelled")
         except RuntimeLockBusy:
             return self._error("busy")
+        except ConfirmationExpired:
+            return self._error("confirmation_expired")
         except OperationCancelled:
             return self._error("cancelled")
         except AuthError as error:
