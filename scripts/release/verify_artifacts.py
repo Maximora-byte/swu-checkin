@@ -109,9 +109,15 @@ def _smoke_install(artifact: Path, expected_version: str, uv: str, label: str) -
                 "-c",
                 (
                     "import importlib.metadata, os, swu_checkin; "
+                    "from importlib.resources import files; "
+                    "from PIL import Image; "
                     "expected = os.environ['EXPECTED_VERSION']; "
                     "assert swu_checkin.__version__ == expected; "
-                    "assert importlib.metadata.version('swu-checkin') == expected"
+                    "assert importlib.metadata.version('swu-checkin') == expected; "
+                    "assets = files('swu_checkin').joinpath('assets'); "
+                    "\nfor name in ('campus_scene.png', 'app_icon.png'):\n"
+                    "    with assets.joinpath(name).open('rb') as stream, Image.open(stream) as image:\n"
+                    "        assert image.format == 'PNG'; image.load()"
                 ),
             ],
             cwd=root,
