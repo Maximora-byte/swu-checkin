@@ -587,6 +587,7 @@ class DesktopView:
         rows = [("校园账号", self.account_summary, "账号管理", "account")]
         if app.presentation.scheduling:
             rows.append(("计划任务", app.schedule_status, "计划设置", "settings"))
+        self.shortcut_buttons = []
         for i, (label, value, link, page) in enumerate(rows, start=1):
             line = ttk.Frame(info, style="Card.TFrame")
             line.grid(row=i, column=0, sticky="ew", pady=(4, 7))
@@ -594,9 +595,8 @@ class DesktopView:
             ttk.Label(line, text=label, style="CardStrong.TLabel").grid(row=0, column=0, sticky="w")
             summary_label = ttk.Label(line, textvariable=value, style="CardMuted.TLabel")
             summary_label.grid(row=1, column=0, sticky="w")
-            ttk.Button(line, text=link, style="Secondary.TButton", command=partial(self.show_page, page)).grid(
-                row=0, column=1, rowspan=2, sticky="e", padx=(4, 0)
-            )
+            shortcut = ttk.Button(line, text=link, style="Secondary.TButton", command=partial(self.show_page, page))
+            self.shortcut_buttons.append(shortcut)
         self.hero.bind("<Configure>", self.layout_hero)
         self.last.bind("<Configure>", partial(self.wrap, last_label))
         self.last.bind("<Configure>", partial(self.wrap, last_time), add="+")
@@ -715,6 +715,15 @@ class DesktopView:
         else:
             self.diagnostics.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.history.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        for shortcut in self.shortcut_buttons:
+            shortcut.grid(
+                row=2 if compact else 0,
+                column=0 if compact else 1,
+                rowspan=1 if compact else 2,
+                sticky="w" if compact else "e",
+                padx=(0 if compact else 4, 0),
+                pady=(6 if compact else 0, 0),
+            )
         self.body.configure(padx=24 if wide else 12, pady=21 if wide else 14)
         if compact:
             self.date.pack_forget()
