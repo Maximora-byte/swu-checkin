@@ -12,8 +12,8 @@
 
 ## 实际模拟器预览
 
-![浅色与深色界面](ui-preview.png)
+![Android 浅色、深色及 200% 字号预览](ui-preview.png)
 
-截图来自 API 35、4 KB 内存页模拟器上的 debug 合成预览。手机截图为 1080×2400，横屏截图为 2400×1080。
+以下四张截图来自 Android API 35、4 KB 内存页模拟器上的 debug 合成预览。手机截图为 1080×2400，横屏截图为 2400×1080。[模拟器验证记录](https://github.com/Maximora-byte/swu-checkin/actions/runs/46620553787)
 
 [浅色](previews/light-home.png) · [深色](previews/dark-home.png) · [200% 字号](previews/large-text.png) · [宽屏侧栏](previews/wide-home.png)
