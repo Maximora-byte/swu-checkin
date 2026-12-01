@@ -32,7 +32,12 @@ printf 'api=%s\nabi=x86_64\nacceleration=%s\nexpected_page_size=%s\nmemory_mb=%s
 stat -c 'kvm_mode=%a kvm_uid=%u kvm_gid=%g' /dev/kvm >> android/evidence/emulator.txt
 # The 16 KB Google image exceeds the emulator's default 2560 MB during startup:
 # lowmemorykiller can kill even the foreground instrumentation process.
-"$ANDROID_HOME/emulator/emulator" -avd swu-feasibility -no-window -no-audio \
+display_args=()
+if [[ "$api:$page_size" == 35:4096 ]]; then
+  # screencap captures the native framebuffer, even when wm size scales the app.
+  display_args=(-skin 1080x2400)
+fi
+"$ANDROID_HOME/emulator/emulator" -avd swu-feasibility -no-window -no-audio "${display_args[@]}" \
   -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -accel "$accel" \
   -memory "$memory_mb" -cores "$cores" \
   > android/evidence/emulator.log 2>&1 &

@@ -15,12 +15,12 @@ from PIL import Image
 
 PACKAGE = "io.github.maximorabyte.swucheckin.feasibility"
 ACTIVITY = f"{PACKAGE}/io.github.maximorabyte.swucheckin.DesignPreviewActivity"
-# Keep logical phone width at 432 dp. The tablet is 1080 dp wide.
+# Match the density to the native framebuffer so XML and screenshot bounds agree.
 VARIANTS = (
-    ("light-home", "1080x2400", "400", "1.0", False, False),
-    ("dark-home", "1080x2400", "400", "1.0", True, False),
-    ("large-text", "1080x2400", "400", "2.0", False, False),
-    ("wide-home", "2160x1440", "320", "1.0", False, True),
+    ("light-home", 432, "1.0", False, False),
+    ("dark-home", 432, "1.0", True, False),
+    ("large-text", 432, "2.0", False, False),
+    ("wide-home", 1080, "1.0", False, True),
 )
 
 
@@ -32,7 +32,7 @@ def verify_preview(xml: str, png: bytes, *, dark: bool, wide: bool, size: str) -
         raise ValueError("Synthetic pending status is not on screen")
     with Image.open(io.BytesIO(png)) as frame:
         if frame.format != "PNG" or f"{frame.width}x{frame.height}" != size:
-            raise ValueError("Emulator screenshot orientation or size does not match the requested layout")
+            raise ValueError(f"Expected {size} PNG, got {frame.format} {frame.width}x{frame.height}")
         image = frame.convert("RGB")
 
     def bounds(tag: str) -> tuple[int, int, int, int]:
@@ -83,14 +83,26 @@ def capture(adb: str, serial: str, output: Path) -> None:
         value = re.search(r"Override " + setting + r": (\S+)", shell("wm", setting))
         return value[1] if value else "reset"
 
+    physical = re.search(r"Physical size: (\d+)x(\d+)", shell("wm", "size"))
+    if not physical:
+        raise ValueError("Cannot read the native emulator framebuffer size")
+    native_width, native_height = map(int, physical.groups())
+    saved_settings = {
+        key: shell("settings", "get", "system", key)
+        for key in ("font_scale", "user_rotation", "accelerometer_rotation")
+    }
     initial_size = saved_override("size")
     initial_density = saved_override("density")
-    initial_font = shell("settings", "get", "system", "font_scale")
     output.mkdir(parents=True, exist_ok=True)
     try:
-        for name, size, density, font, dark, wide in VARIANTS:
-            shell("wm", "size", size)
-            shell("wm", "density", density)
+        shell("wm", "size", "reset")
+        shell("settings", "put", "system", "accelerometer_rotation", "0")
+        for name, logical_width, font, dark, wide in VARIANTS:
+            rotate = (native_width > native_height) != wide
+            width, height = (native_height, native_width) if rotate else (native_width, native_height)
+            size = f"{width}x{height}"
+            shell("settings", "put", "system", "user_rotation", "1" if rotate else "0")
+            shell("wm", "density", str(round(width * 160 / logical_width)))
             shell("settings", "put", "system", "font_scale", font)
             shell(
                 "am", "start", "-W", "-S", "-n", ACTIVITY, "--es", "state", "pending", "--ez", "dark", str(dark).lower()
@@ -102,6 +114,9 @@ def capture(adb: str, serial: str, output: Path) -> None:
                     shell("uiautomator", "dump", "/data/local/tmp/swu-design-preview.xml")
                     xml = shell("cat", "/data/local/tmp/swu-design-preview.xml")
                     png = command("exec-out", "screencap", "-p")
+                    if attempt == 9:
+                        (output / f"{name}-last.xml").write_text(xml, encoding="utf-8")
+                        (output / f"{name}-last.png").write_bytes(png)
                     verify_preview(xml, png, dark=dark, wide=wide, size=size)
                 except (ValueError, ElementTree.ParseError, OSError, subprocess.CalledProcessError):
                     if attempt == 9:
@@ -115,10 +130,11 @@ def capture(adb: str, serial: str, output: Path) -> None:
     finally:
         shell("wm", "size", initial_size)
         shell("wm", "density", initial_density)
-        if initial_font == "null":
-            shell("settings", "delete", "system", "font_scale")
-        else:
-            shell("settings", "put", "system", "font_scale", initial_font)
+        for key, value in saved_settings.items():
+            if value == "null":
+                shell("settings", "delete", "system", key)
+            else:
+                shell("settings", "put", "system", key, value)
 
 
 if __name__ == "__main__":
