@@ -122,6 +122,8 @@ def app():
     app.backend = Mock()
     app.dialogs = Mock()
     app.controller = desktop.DesktopController()
+    app.overview = desktop.OverviewStatus(pending=True)
+    app.day = desktop.today_shanghai()
     app.username = Mock()
     app.username.get.return_value = "student"
     app.password = Mock()
@@ -475,3 +477,133 @@ def test_busy_close_then_operation_completion_allows_close(app, fails):
     app.close()
     app.root.destroy.assert_called_once_with()
     assert app.dialogs.showwarning.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "mode", "title", "pending"),
+    (
+        (CheckinStatus.NO_TASK, "probe", "当前无待办", False),
+        (CheckinStatus.PROBE_PENDING, "probe", "待签到", True),
+        (CheckinStatus.ALREADY_CHECKED_IN, "probe", "已签到", False),
+        (CheckinStatus.SUCCESS, "checkin", "已签到", False),
+        (CheckinStatus.ON_LEAVE, "probe", "请假中", False),
+        (CheckinStatus.LOGIN_FAILED, "probe", "登录失败", False),
+        (CheckinStatus.DATA_ERROR, "probe", "查询失败", False),
+        (CheckinStatus.DATA_ERROR, "checkin", "提交结果未确认", False),
+    ),
+)
+def test_overview_reflects_backend_evidence(status, mode, title, pending):
+    result = CheckinResult.from_status(status, attempts=1, duration_ms=20, mode=mode)
+    state = desktop.overview_result(mode, result)
+    assert (state.title, state.detail, state.pending) == (title, result.message, pending)
+
+
+@pytest.fixture
+def live_app():
+    tk = pytest.importorskip("tkinter")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    backend = Mock()
+    backend.load_credentials.return_value = ("student", "synthetic")
+    backend.schedule_mode.return_value = None
+    backend.last_warning = ""
+    app = desktop.DesktopApp(root, backend, dark=True)
+    try:
+        settle_worker(app)
+        yield app
+    finally:
+        root.destroy()
+
+
+def settle_worker(app):
+    event = app.controller.events.get(timeout=3)
+    app.controller.events.put(event)
+    app.controller.poll()
+
+
+def test_live_navigation_query_retry_and_cancel(live_app):
+    app = live_app
+    assert app.overview.title == "尚未查询"
+    assert app.view.primary["text"] == "查询签到状态"
+    app.backend.check_in.assert_not_called()
+    app.backend.probe.assert_not_called()
+
+    app.backend.probe.side_effect = (
+        RuntimeError("server-payload-private"),
+        CheckinResult.from_status(CheckinStatus.PROBE_PENDING, attempts=1, duration_ms=1, mode="probe"),
+    )
+    app.probe()
+    app.show_page("account")
+    app.show_page("settings")
+    app.probe()
+    app.show_page("home")
+    assert app.controller.busy
+    settle_worker(app)
+    assert app.overview.title == "查询失败"
+    assert "server-payload-private" not in app.view.last_detail.get()
+    app.probe()
+    settle_worker(app)
+    assert app.backend.probe.call_count == 2
+    assert app.view.primary["text"] == "手动签到…"
+
+    app.dialogs = Mock()
+    app.dialogs.askyesno.return_value = False
+    app.view.primary.invoke()
+    app.backend.check_in.assert_not_called()
+    app.diagnose()
+    settle_worker(app)
+    assert app.overview.pending
+    app.password.set("synthetic")
+    app.username.set("student")
+    assert app.overview.pending
+    app.password.set("different-password")
+    assert not app.overview.pending
+    app.check_in()
+    app.username.set("another-student")
+    assert app.overview.title == "尚未查询"
+    assert app.view.last_time.get() == "暂无查询记录"
+    app.backend.check_in.assert_not_called()
+
+
+def test_midnight_invalidates_pending_result_and_inflight_query(live_app, monkeypatch):
+    app = live_app
+    app.backend.probe.return_value = CheckinResult.from_status(
+        CheckinStatus.PROBE_PENDING, attempts=1, duration_ms=1, mode="probe"
+    )
+    app.probe()
+    event = app.controller.events.get(timeout=3)
+    app.controller.events.put(event)
+    monkeypatch.setattr(desktop, "today_shanghai", lambda: "2099-01-02")
+    app._poll()
+    assert app.overview.title == "尚未查询"
+    assert app.view.last_time.get() == "暂无查询记录"
+
+
+def test_keyboard_return_after_escape_stays_on_visible_page(live_app):
+    app = live_app
+    app.root.deiconify()
+    app.show_page("account")
+    app.root.update()
+    entry = next(w for w in app.controls if w.winfo_class() == "TEntry")
+    entry.focus_force()
+    app.root.update()
+    entry.event_generate("<Escape>")
+    app.root.update()
+    assert app.view.page == "home"
+    assert app.root.focus_get() is app.view.nav_buttons["home"]
+    app.root.focus_get().event_generate("<Return>")
+    app.root.update()
+    app.backend.save_credentials.assert_not_called()
+    app.backend.check_in.assert_not_called()
+
+
+def test_confirmation_cannot_submit_an_expired_task(app, monkeypatch):
+    day = app.day
+    clock = iter((day, "2099-01-03"))
+    monkeypatch.setattr(desktop, "today_shanghai", lambda: next(clock))
+    app.dialogs.askyesno.return_value = True
+    app.check_in()
+    app.run.assert_not_called()

@@ -180,3 +180,40 @@ def test_ui_readiness_rejects_splash_wrong_package_and_disabled_controls():
     ):
         with pytest.raises(ValueError, match="not ready"):
             verifier.verify(invalid)
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_design_preview_checks_navigation_geometry_and_rendered_card(wide):
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    preview = load_script("design_capture", "scripts/android/capture_design_previews.py")
+    root = ElementTree.Element("hierarchy")
+    coordinates = (
+        ["[32,8][120,56]", "[0,4][24,24]", "[0,24][24,44]", "[0,44][24,64]"]
+        if wide
+        else ["[4,8][124,40]", "[0,56][40,84]", "[40,56][80,84]", "[80,56][120,84]"]
+    )
+    for tag, bounds in zip(("status-card", "nav-home", "nav-account", "nav-more"), coordinates, strict=True):
+        ElementTree.SubElement(root, "node", {"resource-id": tag, "bounds": bounds, "package": preview.PACKAGE})
+    ElementTree.SubElement(
+        root, "node", {"resource-id": "primary-action", "bounds": "[40,20][90,30]", "package": preview.PACKAGE}
+    )
+    ElementTree.SubElement(root, "node", text="今日待签到", package=preview.PACKAGE)
+    xml = ElementTree.tostring(root, encoding="unicode")
+    image = Image.new("RGB", (128, 88), "white")
+
+    def verify(*, dark=False, rail=wide):
+        stream = BytesIO()
+        image.save(stream, format="PNG")
+        preview.verify_preview(xml, stream.getvalue(), dark=dark, wide=rail, size="128x88")
+
+    with pytest.raises(ValueError, match="No visible status"):
+        verify()
+    ImageDraw.Draw(image).rectangle((40, 12, 78, 20), fill="navy")
+    verify()
+    with pytest.raises(ValueError, match="navigation rail"):
+        verify(rail=not wide)
+    with pytest.raises(ValueError, match="brightness"):
+        verify(dark=True)

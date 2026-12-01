@@ -26,13 +26,26 @@ object CheckinController {
         private set
     var busy by mutableStateOf(false)
         private set
-    var result by mutableStateOf("输入校园账号后，先查询今日状态。")
+    var result by mutableStateOf("暂无操作记录。")
         private set
-    var pending by mutableStateOf(false)
+    internal var resultTime by mutableStateOf<Long?>(null)
         private set
+    internal var status by mutableStateOf(DayStatus.Unknown)
+        private set
+    internal var statusDay by mutableStateOf(shanghaiDay())
+        private set
+    val pending: Boolean get() = status == DayStatus.Pending && statusDay == shanghaiDay()
+    internal var checking by mutableStateOf(false)
+        private set
+    private fun resetStatus() {
+        status = DayStatus.Unknown
+        statusDay = shanghaiDay()
+        result = "暂无操作记录。"
+        resultTime = null
+    }
 
-    fun editUsername(value: String) { if (!busy) { username = value.take(128); pending = false } }
-    fun editPassword(value: String) { if (!busy) { password = value.take(1024); pending = false } }
+    fun editUsername(value: String) { if (!busy) { username = value.take(128); resetStatus() } }
+    fun editPassword(value: String) { if (!busy) { password = value.take(1024); resetStatus() } }
     fun setRemember(context: Context, value: Boolean) {
         if (busy) return
         remember = value
@@ -42,10 +55,10 @@ object CheckinController {
     fun load(context: Context) = storage(context) {
         val account = load()
         main.post {
+            if (username != account?.username.orEmpty() || password != account?.password.orEmpty()) resetStatus()
             username = account?.username ?: ""
             password = account?.password ?: ""
             remember = account != null
-            pending = false
         }
         if (account == null) "没有已保存的账号。" else "已读取加密账号，请主动查询。"
     }
@@ -53,7 +66,7 @@ object CheckinController {
     fun forget(context: Context) = storage(context) {
         delete()
         client?.callAttr("clear")
-        main.post { username = ""; password = ""; remember = false; pending = false }
+        main.post { username = ""; password = ""; remember = false; resetStatus() }
         "账号、密码和会话已清除。"
     }
 
@@ -65,7 +78,7 @@ object CheckinController {
             val text = try { SecureAccountStore(app).operation() } catch (_: Exception) {
                 "账号安全存储不可用，请重新输入或清除已保存账号。"
             }
-            main.post { result = text; busy = false }
+            main.post { result = text; resultTime = System.currentTimeMillis(); busy = false }
         }
     }
 
@@ -77,8 +90,14 @@ object CheckinController {
         val save = remember
         val app = context.applicationContext
         busy = true
-        pending = false
-        result = if (operation == "checkin") "正在提交并确认服务端状态，请勿重复操作。" else "正在查询，请按提示填写验证码。"
+        checking = operation != "diagnose"
+        val requestDay = shanghaiDay()
+        resultTime = null
+        result = when (operation) {
+            "checkin" -> "正在提交并确认服务端状态，请勿重复操作。"
+            "diagnose" -> "正在运行只读诊断。"
+            else -> "正在查询，请按提示填写验证码。"
+        }
         captcha.begin()
         executor.execute {
             val response = try {
@@ -93,8 +112,14 @@ object CheckinController {
                 JSONObject().put("error", "operation_failed")
             }
             main.post {
-                pending = !captcha.isCancelled() && response.optString("status") == "probe_pending"
+                if (checking) {
+                    status = if (response.optString("status") == "probe_pending" && captcha.isCancelled())
+                        DayStatus.Unknown else DayStatus.from(response)
+                    statusDay = requestDay
+                }
+                checking = false
                 result = render(response)
+                resultTime = System.currentTimeMillis()
                 busy = false
             }
         }
@@ -134,7 +159,6 @@ object CheckinController {
         check(!busy)
         client = value
         synthetic = value != null
-        username = ""; password = ""; remember = false; pending = false
-        result = "输入校园账号后，先查询今日状态。"
+        username = ""; password = ""; remember = false; resetStatus()
     }
 }

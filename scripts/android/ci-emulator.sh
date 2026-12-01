@@ -107,3 +107,11 @@ for _ in $(seq 1 30); do
 done
 [[ "$ui_ready" == true ]] || { echo 'Feasibility UI readiness timed out'; exit 1; }
 adb exec-out screencap -p > android/evidence/feasibility-screen.png
+
+# One representative device captures all responsive variants using synthetic debug data.
+if [[ "$api:$page_size" == 35:4096 ]]; then
+  python3 -m venv "$RUNNER_TEMP/swu-preview-env"
+  "$RUNNER_TEMP/swu-preview-env/bin/python" -m pip install --disable-pip-version-check Pillow==13.0.0
+  "$RUNNER_TEMP/swu-preview-env/bin/python" scripts/android/capture_design_previews.py \
+    --serial "$(adb get-serialno)" --output android/evidence/design-previews
+fi

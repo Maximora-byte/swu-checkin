@@ -231,7 +231,7 @@ def test_system_command_uses_system32_list_without_shell(backend, monkeypatch):
     monkeypatch.setattr(desktop.subprocess, "run", runner)
     backend._system_command("schtasks.exe", ["/Query", "/TN", "safe & name"])
     args, kwargs = runner.call_args
-    assert args[0] == ["/synthetic-windows/System32/schtasks.exe", "/Query", "/TN", "safe & name"]
+    assert args[0] == [str(Path("/synthetic-windows") / "System32" / "schtasks.exe"), "/Query", "/TN", "safe & name"]
     assert not kwargs.get("shell", False)
     assert kwargs["timeout"] == 30
 

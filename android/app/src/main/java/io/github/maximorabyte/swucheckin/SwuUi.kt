@@ -2,8 +2,11 @@ package io.github.maximorabyte.swucheckin
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,11 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -28,7 +29,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,7 +71,8 @@ internal fun PageHeading(title: String, subtitle: String, onBack: (() -> Unit)? 
 
 internal data class CheckinUiState(
     val username: String, val password: String, val rememberAccount: Boolean,
-    val busy: Boolean, val pending: Boolean, val result: String,
+    val busy: Boolean, val checking: Boolean, val status: DayStatus, val result: String,
+    val statusDay: Long = shanghaiDay(), val resultTime: Long? = null,
 )
 
 internal data class CheckinUiActions(
@@ -81,123 +82,219 @@ internal data class CheckinUiActions(
     val cancel: () -> Unit, val environment: () -> Unit, val usage: () -> Unit,
 )
 
+private enum class Destination(val id: String, val label: String, val icon: Int) {
+    Home("home", "概览", R.drawable.ic_dashboard), Account("account", "账号", R.drawable.ic_person),
+    More("more", "更多", R.drawable.ic_tools)
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun CheckinScreen(state: CheckinUiState, actions: CheckinUiActions, previewNotice: String? = null) {
-    val colors = MaterialTheme.colorScheme
-    val ready = !state.busy && state.username.isNotBlank() && state.password.isNotEmpty()
+internal fun CheckinScreen(state: CheckinUiState, actions: CheckinUiActions,
+    previewNotice: String? = null, initialPage: String = "home") {
+    var page by rememberSaveable { mutableStateOf(Destination.entries.find { it.id == initialPage } ?: Destination.Home) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var revealPassword by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (previewNotice != null) Text(previewNotice, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        Surface(shape = RoundedCornerShape(28.dp), color = Color.Transparent) {
-            Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF183D32), Color(0xFF35664B))))
-                .padding(22.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    CheckinDateLabel()
-                    Text("今日查寝", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                    Text("先查询，再安心确认。", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFDCEADF))
+    val navigate: (Destination) -> Unit = { destination ->
+        focus.clearFocus()
+        keyboard?.hide()
+        page = destination
+    }
+    BackHandler(enabled = page != Destination.Home) { navigate(Destination.Home) }
+    BoxWithConstraints(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }.safeDrawingPadding().imePadding()) {
+        val wide = maxWidth >= 600.dp
+        Row(Modifier.fillMaxSize()) {
+            if (wide) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface, windowInsets = WindowInsets(0)) {
+                    Spacer(Modifier.height(16.dp))
+                    Destination.entries.forEach { tab ->
+                        NavigationRailItem(page == tab, { navigate(tab) }, icon = { SwuIcon(tab.icon) },
+                            label = { Text(tab.label) }, modifier = Modifier.testTag("nav-${tab.id}"))
+                    }
                 }
-                Image(painterResource(R.drawable.ic_swu_mark), contentDescription = null,
-                    modifier = Modifier.size(72.dp).graphicsLayer(scaleX = 1.4f, scaleY = 1.4f))
             }
-        }
-        StatusCard(state)
-        SwuCard {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwuIcon(R.drawable.ic_person, tint = colors.primary)
-                Text("校园账号", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                SwuIcon(R.drawable.ic_shield, "支持本设备加密保存", tint = colors.onSurfaceVariant)
-            }
-            OutlinedTextField(value = state.username, onValueChange = actions.editUsername, enabled = !state.busy,
-                label = { Text("校园账号") }, singleLine = true,
-                leadingIcon = { SwuIcon(R.drawable.ic_person) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
-                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("username"))
-            OutlinedTextField(value = state.password, onValueChange = actions.editPassword, enabled = !state.busy,
-                label = { Text("密码") }, singleLine = true,
-                leadingIcon = { SwuIcon(R.drawable.ic_lock) },
-                trailingIcon = { IconButton(enabled = !state.busy, onClick = { revealPassword = !revealPassword }) {
-                    SwuIcon(if (revealPassword) R.drawable.ic_eye_off else R.drawable.ic_eye,
-                        if (revealPassword) "隐藏密码" else "显示密码")
-                } },
-                visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.clearFocus() }),
-                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("password"))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("记住账号", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text("仅在此设备加密保存", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                key(page) {
+                    Column(Modifier.weight(1f).widthIn(max = 800.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).padding(if (wide) 32.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        when (page) {
+                            Destination.Home -> HomePage(state, actions, { navigate(Destination.Account) })
+                            Destination.Account -> AccountPage(state, actions)
+                            Destination.More -> MorePage(state, actions)
+                        }
+                        if (previewNotice != null) Text(previewNotice, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Switch(checked = state.rememberAccount, onCheckedChange = actions.rememberAccount,
-                    enabled = !state.busy, modifier = Modifier.testTag("remember-account"))
-            }
-            HorizontalDivider(color = colors.outlineVariant)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(enabled = !state.busy, onClick = { revealPassword = false; actions.load() }, modifier = Modifier.weight(1f)) {
-                    SwuIcon(R.drawable.ic_restore, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text("读取账号", style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(enabled = !state.busy, onClick = { revealPassword = false; actions.forget() }, modifier = Modifier.weight(1f)) {
-                    SwuIcon(R.drawable.ic_trash, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text("清除账号", style = MaterialTheme.typography.bodySmall)
+                if (!wide) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = WindowInsets(0)) {
+                        Destination.entries.forEach { tab ->
+                            NavigationBarItem(page == tab, { navigate(tab) }, icon = { SwuIcon(tab.icon) },
+                                label = { Text(tab.label) }, modifier = Modifier.testTag("nav-${tab.id}"))
+                        }
+                    }
                 }
             }
         }
-        SwuCard {
-            Text("今日操作", style = MaterialTheme.typography.titleMedium)
-            StepHint(number = 1, text = "查询今日状态（只读，不提交）", active = !state.pending)
-            Button(enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), onClick = {
-                revealPassword = false; keyboard?.hide(); focus.clearFocus(); actions.query()
-            }) {
-                SwuIcon(R.drawable.ic_search); Spacer(Modifier.width(8.dp)); Text("查询今日状态")
-            }
-            StepHint(number = 2, text = "确认本人在寝后，手动提交一次", active = state.pending)
-            val checkinReady = ready && state.pending
-            val checkinClick = { keyboard?.hide(); focus.clearFocus(); actions.checkin() }
-            if (checkinReady) FilledTonalButton(onClick = checkinClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.tertiaryContainer,
-                    contentColor = colors.onTertiaryContainer)) {
-                SwuIcon(R.drawable.ic_check); Spacer(Modifier.width(8.dp)); Text("手动签到")
-            } else OutlinedButton(enabled = false, onClick = checkinClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                border = BorderStroke(1.dp, colors.outlineVariant)) {
-                SwuIcon(R.drawable.ic_check); Spacer(Modifier.width(8.dp)); Text("手动签到")
-            }
-            if (state.busy) TextButton(onClick = actions.cancel, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                SwuIcon(R.drawable.ic_close, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("取消操作")
-            }
-        }
-        SwuCard {
-            Text("帮助与检测", style = MaterialTheme.typography.titleMedium)
-            UtilityAction(R.drawable.ic_tools, "只读诊断", "检查登录与学校接口，不提交签到", ready, actions.diagnose)
-            HorizontalDivider(color = colors.outlineVariant)
-            UtilityAction(R.drawable.ic_device, "运行环境检测", "排查本地运行和公共网络连接", !state.busy, actions.environment)
-        }
-        TextButton(onClick = actions.usage, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            SwuIcon(R.drawable.ic_info, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp)); Text("使用前请确认本人在寝", style = MaterialTheme.typography.bodySmall)
-        }
-        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-internal fun CheckinDateLabel(now: () -> Long = System::currentTimeMillis) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val formatter = remember {
-        SimpleDateFormat("M月d日 EEE", Locale.CHINA).apply { timeZone = TimeZone.getTimeZone("Asia/Shanghai") }
+private fun HomePage(state: CheckinUiState, actions: CheckinUiActions, openAccount: () -> Unit) {
+    val timestamp = currentShanghaiTimestamp()
+    val status = if (state.statusDay == shanghaiDay(timestamp)) state.status else DayStatus.Unknown
+    val colors = MaterialTheme.colorScheme
+    val hasAccount = state.username.isNotBlank() && state.password.isNotEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        DateLabel(timestamp)
+        Text("今日查寝", style = MaterialTheme.typography.headlineMedium)
     }
-    val today by produceState(formatter.format(Date(now())), lifecycle, now) {
+    Surface(Modifier.fillMaxWidth().testTag("status-card"), shape = RoundedCornerShape(28.dp),
+        color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("今日状态", style = MaterialTheme.typography.labelLarge)
+                    Text(if (state.checking) "正在处理中" else status.title,
+                        style = MaterialTheme.typography.headlineMedium)
+                }
+                Icon(painterResource(R.drawable.ic_campus), null, Modifier.size(76.dp),
+                    tint = colors.primary)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else SwuIcon(status.icon, tint = when (status) {
+                    DayStatus.Failed -> colors.error
+                    DayStatus.Pending -> colors.tertiary
+                    DayStatus.Complete -> if (colors.background.luminance() > 0.5f) Color(0xFF146642) else Color(0xFF8BD7B2)
+                    else -> colors.onPrimaryContainer
+                }, modifier = Modifier.size(18.dp))
+                Text(if (state.checking) state.result else status.detail, style = MaterialTheme.typography.bodyMedium)
+            }
+            val primary = when {
+                !hasAccount -> "填写校园账号"
+                status == DayStatus.Pending -> "手动签到"
+                else -> "查询今日状态"
+            }
+            Button(enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("primary-action"),
+                onClick = when {
+                    !hasAccount -> openAccount
+                    status == DayStatus.Pending -> actions.checkin
+                    else -> actions.query
+                }) {
+                Text(primary)
+            }
+            if (state.checking) TextButton(onClick = actions.cancel) { Text("取消操作") }
+            else if (status == DayStatus.Pending) TextButton(enabled = !state.busy, onClick = actions.query) {
+                SwuIcon(R.drawable.ic_search, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("重新查询")
+            }
+        }
+    }
+    ResultCard(state)
+}
+
+@Composable
+private fun ResultCard(state: CheckinUiState) {
+    SwuCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SwuIcon(R.drawable.ic_restore, tint = MaterialTheme.colorScheme.primary)
+            Text("最近结果", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            state.resultTime?.let { time ->
+                val label = remember(time) {
+                    SimpleDateFormat("M/d HH:mm", Locale.CHINA).apply {
+                        timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+                    }.format(Date(time))
+                }
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text(state.result, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("result"))
+    }
+}
+
+@Composable
+private fun AccountPage(state: CheckinUiState, actions: CheckinUiActions) {
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var revealPassword by remember { mutableStateOf(false) }
+    Text("校园账号", style = MaterialTheme.typography.headlineMedium)
+    SwuCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SwuIcon(R.drawable.ic_person, tint = colors.primary)
+            Text("登录信息", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            SwuIcon(R.drawable.ic_shield, "支持本设备加密保存", tint = colors.onSurfaceVariant)
+        }
+        OutlinedTextField(value = state.username, onValueChange = actions.editUsername, enabled = !state.busy,
+            label = { Text("校园账号") }, singleLine = true,
+            leadingIcon = { SwuIcon(R.drawable.ic_person) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
+            shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("username"))
+        OutlinedTextField(value = state.password, onValueChange = actions.editPassword, enabled = !state.busy,
+            label = { Text("密码") }, singleLine = true,
+            leadingIcon = { SwuIcon(R.drawable.ic_lock) },
+            trailingIcon = { IconButton(enabled = !state.busy, onClick = { revealPassword = !revealPassword }) {
+                SwuIcon(if (revealPassword) R.drawable.ic_eye_off else R.drawable.ic_eye,
+                    if (revealPassword) "隐藏密码" else "显示密码")
+            } },
+            visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.clearFocus() }),
+            shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("password"))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("记住账号", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text("仅在此设备加密保存", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Switch(checked = state.rememberAccount, onCheckedChange = actions.rememberAccount,
+                enabled = !state.busy, modifier = Modifier.testTag("remember-account").semantics { contentDescription = "记住账号" })
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = !state.busy, onClick = { revealPassword = false; actions.load() }, modifier = Modifier.weight(1f)) {
+                SwuIcon(R.drawable.ic_restore, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp)); Text("读取账号", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(enabled = !state.busy, onClick = { revealPassword = false; actions.forget() }, modifier = Modifier.weight(1f)) {
+                SwuIcon(R.drawable.ic_trash, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp)); Text("清除账号", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    ResultCard(state)
+}
+
+@Composable
+private fun MorePage(state: CheckinUiState, actions: CheckinUiActions) {
+    Text("更多设置", style = MaterialTheme.typography.headlineMedium)
+    SwuCard {
+        Text("帮助与检测", style = MaterialTheme.typography.titleMedium)
+        UtilityAction(R.drawable.ic_tools, "只读诊断", "检查登录与学校接口，不提交签到",
+            !state.busy && state.username.isNotBlank() && state.password.isNotEmpty(), actions.diagnose)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        UtilityAction(R.drawable.ic_device, "运行环境检测", "排查本地运行和公共网络连接", !state.busy, actions.environment)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        UtilityAction(R.drawable.ic_info, "使用说明", "签到条件、隐私与版本信息", onClick = actions.usage)
+        if (state.busy) TextButton(onClick = actions.cancel) { Text("取消操作") }
+    }
+    ResultCard(state)
+}
+
+@Composable
+private fun currentShanghaiTimestamp(now: () -> Long = System::currentTimeMillis): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val zone = remember { TimeZone.getTimeZone("Asia/Shanghai") }
+    val timestamp by produceState(now(), lifecycle, now) {
         // A retained Activity must refresh as soon as it returns to the foreground.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 val timestamp = now()
-                value = formatter.format(Date(timestamp))
-                val midnight = Calendar.getInstance(formatter.timeZone).apply {
+                value = timestamp
+                val midnight = Calendar.getInstance(zone).apply {
                     timeInMillis = timestamp
                     add(Calendar.DAY_OF_MONTH, 1)
                     set(Calendar.HOUR_OF_DAY, 0)
@@ -210,66 +307,23 @@ internal fun CheckinDateLabel(now: () -> Long = System::currentTimeMillis) {
             }
         }
     }
-    Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.14f)) {
-        Text("SWU 查寝 · $today", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE4F0E7),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("today-date").padding(horizontal = 10.dp, vertical = 3.dp))
-    }
+    return timestamp
 }
 
 @Composable
-private fun StatusCard(state: CheckinUiState) {
-    val colors = MaterialTheme.colorScheme
-    val complete = state.result == "签到成功，服务端已确认。" || state.result == "今日已签到。"
-    val failure = state.result.startsWith("登录失败") || state.result.startsWith("操作失败") ||
-        state.result.startsWith("网络或数据异常") || state.result.startsWith("加密保存失败")
-    val title = when {
-        state.busy -> "正在处理中"
-        state.pending -> "今日待签到"
-        complete -> "今日已完成"
-        state.result == "请假期间无需签到。" -> "请假期间"
-        state.result.startsWith("今日暂无签到任务") -> "暂无签到任务"
-        failure -> "请检查后重试"
-        else -> "等待查询"
-    }
-    val icon = if (complete) R.drawable.ic_check else if (failure) R.drawable.ic_info else R.drawable.ic_clock
-    val accent = if (failure) colors.error else if (state.pending) colors.tertiary else colors.primary
-    val background = if (failure) colors.errorContainer else if (state.pending) colors.tertiaryContainer else colors.primaryContainer
-    val onBackground = if (failure) colors.onErrorContainer else if (state.pending) colors.onTertiaryContainer
-        else colors.onPrimaryContainer
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = background,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f))) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)).background(colors.surface),
-                    contentAlignment = Alignment.Center) {
-                    if (state.busy) CircularProgressIndicator(Modifier.size(24.dp), color = accent, strokeWidth = 2.dp)
-                    else SwuIcon(icon, tint = accent, modifier = Modifier.size(26.dp))
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("今日状态", style = MaterialTheme.typography.bodySmall, color = onBackground.copy(alpha = 0.75f))
-                    Text(title, style = MaterialTheme.typography.titleLarge, color = onBackground)
-                }
-            }
-            Text(state.result, style = MaterialTheme.typography.bodyMedium, color = onBackground,
-                modifier = Modifier.testTag("result"))
-        }
-    }
+internal fun CheckinDateLabel(now: () -> Long = System::currentTimeMillis) {
+    DateLabel(currentShanghaiTimestamp(now))
 }
 
 @Composable
-private fun StepHint(number: Int, text: String, active: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(22.dp).clip(RoundedCornerShape(50))
-            .background(if (active) colors.primary else colors.surfaceVariant), contentAlignment = Alignment.Center) {
-            Text(number.toString(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-                color = if (active) colors.onPrimary else colors.onSurfaceVariant)
-        }
-        Text(text, style = MaterialTheme.typography.bodySmall,
-            color = if (active) colors.onSurface else colors.onSurfaceVariant,
-            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal)
+private fun DateLabel(timestamp: Long) {
+    val date = remember(timestamp) {
+        SimpleDateFormat("M月d日 EEE", Locale.CHINA).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+        }.format(Date(timestamp))
     }
+    Text("SWU 查寝 · $date", style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("today-date"))
 }
 
 @Composable
