@@ -183,13 +183,17 @@ def test_ui_readiness_rejects_splash_wrong_package_and_disabled_controls():
 
 
 @pytest.mark.parametrize("wide", [False, True])
-def test_design_preview_checks_navigation_geometry_and_rendered_card(wide):
+def test_design_preview_checks_navigation_geometry_and_rendered_card(wide, monkeypatch):
     from io import BytesIO
 
     from PIL import Image, ImageDraw
 
     preview = load_script("design_capture", "scripts/android/capture_design_previews.py")
     root = ElementTree.Element("hierarchy")
+    ElementTree.SubElement(
+        root, "node", {"class": "android.widget.ScrollView", "package": preview.PACKAGE, "bounds": "[0,6][128,88]"}
+    )
+    monkeypatch.setattr(preview, "verify_status_bar", lambda image, height: None)
     coordinates = (
         ["[32,8][120,56]", "[0,4][24,24]", "[0,24][24,44]", "[0,44][24,64]"]
         if wide
@@ -223,3 +227,53 @@ def test_design_preview_checks_navigation_geometry_and_rendered_card(wide):
         verify(rail=not wide)
     with pytest.raises(ValueError, match="brightness"):
         verify(dark=True)
+
+
+@pytest.mark.parametrize("hour_digits,dark,notifications", [(1, False, 0), (2, True, 1), (1, True, 2)])
+def test_systemui_clock_and_notifications_have_independent_bounds(hour_digits, dark, notifications):
+    from PIL import Image, ImageDraw
+
+    preview = load_script("status_bar_capture", "scripts/android/capture_design_previews.py")
+    flat, ink = ("#182330", "white") if dark else ("#f3f6fb", "#353941")
+    screen = Image.new("RGB", (400, 240), flat)
+    draw = ImageDraw.Draw(screen)
+    x = 15
+    for _ in range(hour_digits):
+        draw.rectangle((x, 8, x + 10, 28), outline=ink, width=2)
+        x += 15
+    for top in (13, 23):
+        draw.rectangle((x, top, x + 2, top + 2), fill=ink)
+    x += 8
+    for _ in range(2):
+        draw.rectangle((x, 8, x + 10, 28), outline=ink, width=2)
+        x += 15
+    for i in range(notifications):
+        draw.rectangle((x + 6 + i * 25, 7, x + 23 + i * 25, 29), outline=ink, width=2)
+    preview.verify_status_bar(screen, 36)
+
+    clipped = screen.copy()
+    ImageDraw.Draw(clipped).rectangle((x + 6, 0, x + 23, 29), outline=ink)
+    with pytest.raises(ValueError, match="clipped"):
+        preview.verify_status_bar(clipped, 36)
+    overlap = screen.copy()
+    ImageDraw.Draw(overlap).rectangle((x - 7, 3, x + 12, 31), outline=ink)
+    with pytest.raises(ValueError, match="overlaps"):
+        preview.verify_status_bar(overlap, 36)
+    touching = screen.copy()
+    ImageDraw.Draw(touching).rectangle((x - 3, 8, x + 9, 28), outline=ink)
+    with pytest.raises(ValueError, match="separation"):
+        preview.verify_status_bar(touching, 36)
+
+
+@pytest.mark.parametrize("time_text,size", [("0:00", 14), ("7:11", 20), ("12:08", 14), ("23:59", 34)])
+def test_systemui_clock_accepts_different_rendered_times_and_sizes(time_text, size):
+    from PIL import Image, ImageDraw, ImageFont
+
+    preview = load_script("rendered_clock_capture", "scripts/android/capture_design_previews.py")
+    image = Image.new("RGB", (500, 100), "#f3f6fb")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=size)
+    draw.text((12, 6), time_text, font=font, anchor="lt", fill="#333333")
+    right = draw.textbbox((12, 6), time_text, font=font, anchor="lt")[2] + 9
+    draw.ellipse((right, 6, right + size, 6 + size), outline="#333333", width=2)
+    preview.verify_status_bar(image, size + 16)
