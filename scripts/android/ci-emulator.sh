@@ -12,7 +12,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 case "$api:$page_size" in
   24:4096) image="system-images;android-24;default;x86_64"; memory_mb=1536; cores=2 ;;
   35:4096) image="system-images;android-35;google_apis;x86_64"; memory_mb=4096; cores=4 ;;
-  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=4 ;;
+  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=${EXPERIMENT_CPUS:?} ;;
   *) echo 'Unsupported feasibility API' >&2; exit 1 ;;
 esac
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools </dev/null
@@ -81,7 +81,8 @@ if [[ "$api" == 35 ]]; then
   [[ "$actual_page_size" == "$page_size" ]] || { echo 'Device page size does not match test matrix'; exit 1; }
 fi
 # These exact APKs were downloaded from the package job, not rebuilt here.
-[[ "$(git rev-parse HEAD)" == "$(cat android/evidence/commit.txt)" ]]
+[[ "$(cat android/evidence/commit.txt)" == 1f069038e3d4c2ce34136f1523308af72cf8390d ]]
+git diff --exit-code 1f069038e3d4c2ce34136f1523308af72cf8390d HEAD -- android/app src
 (cd android && sha256sum -c evidence/SHA256SUMS)
 apk=android/app/build/outputs/apk/debug/app-debug.apk
 tests=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -102,6 +103,21 @@ if [[ "$api:$page_size" == 35:4096 ]]; then
   timeout --verbose --kill-after=5s 120s adb uninstall "$app_id"
 fi
 
+# Measure a genuinely app-free control period on the same freshly booted guest.
+env_info=android/evidence/trial.txt
+lscpu | grep -E 'Vendor ID:|Model name:|^CPU\(s\):' > "$env_info"
+cat "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/source.properties" >> "$env_info"
+adb shell getprop ro.build.fingerprint >> "$env_info"
+adb shell getconf _NPROCESSORS_ONLN >> "$env_info"
+adb shell getconf PAGE_SIZE >> "$env_info"
+packages=$(adb shell pm list packages | tr -d '\r')
+if grep -qF "$app_id" <<< "$packages"; then echo 'App unexpectedly present in baseline'; exit 1; fi
+echo "App and test package absent; starting control at $(date -u +%FT%TZ)" >> "$env_info"
+adb shell am start -W -a android.settings.SETTINGS >> "$env_info"
+sleep 90
+timeout 20s adb logcat -d -b crash > android/evidence/before-install-crash.log
+adb shell input keyevent KEYCODE_HOME
+echo "First app install at $(date -u +%FT%TZ)" >> "$env_info"
 timeout --verbose --kill-after=5s 120s adb install "$apk"
 timeout --verbose --kill-after=5s 120s adb install "$tests"
 run_tests() {
