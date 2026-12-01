@@ -89,6 +89,13 @@ def capture(variant: str, destination: Path) -> None:
     if root.focus_lastfor() != app.view.primary:
         raise RuntimeError("Primary button could not receive keyboard focus")
 
+    # Record the overview at its initial reading position after the focus traversal.
+    # Aqua may scroll the content when the previously focused page is unmapped.
+    app.view.canvas.yview_moveto(0)
+    root.update()
+    if app.view.canvas.yview()[0] > 0.001:
+        raise RuntimeError("Overview did not return to its initial scroll position")
+
     # The OS window compositor can update slightly after Tk reports its geometry.
     expected = ImageColor.getrgb(app.view.colors["background"])
     for attempt in range(10):
