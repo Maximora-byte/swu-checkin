@@ -15,12 +15,12 @@ from PIL import Image, ImageFilter
 
 PACKAGE = "io.github.maximorabyte.swucheckin.feasibility"
 ACTIVITY = f"{PACKAGE}/io.github.maximorabyte.swucheckin.DesignPreviewActivity"
-# Match the density to the native framebuffer so XML and screenshot bounds agree.
+# Rotate the native framebuffer; keep SystemUI at its boot density in every variant.
 VARIANTS = (
-    ("light-home", 432, "1.0", False, False),
-    ("dark-home", 432, "1.0", True, False),
-    ("large-text", 432, "2.0", False, False),
-    ("wide-home", 1080, "1.0", False, True),
+    ("light-home", "1.0", False, False),
+    ("dark-home", "1.0", True, False),
+    ("large-text", "2.0", False, False),
+    ("wide-home", "1.0", False, True),
 )
 
 
@@ -101,17 +101,15 @@ def capture(adb: str, serial: str, output: Path) -> None:
         for key in ("font_scale", "user_rotation", "accelerometer_rotation")
     }
     initial_size = saved_override("size")
-    initial_density = saved_override("density")
     output.mkdir(parents=True, exist_ok=True)
     try:
         shell("wm", "size", "reset")
         shell("settings", "put", "system", "accelerometer_rotation", "0")
-        for name, logical_width, font, dark, wide in VARIANTS:
+        for name, font, dark, wide in VARIANTS:
             rotate = (native_width > native_height) != wide
             width, height = (native_height, native_width) if rotate else (native_width, native_height)
             size = f"{width}x{height}"
             shell("settings", "put", "system", "user_rotation", "1" if rotate else "0")
-            shell("wm", "density", str(round(width * 160 / logical_width)))
             shell("settings", "put", "system", "font_scale", font)
             shell(
                 "am", "start", "-W", "-S", "-n", ACTIVITY, "--es", "state", "pending", "--ez", "dark", str(dark).lower()
@@ -138,7 +136,6 @@ def capture(adb: str, serial: str, output: Path) -> None:
                 break
     finally:
         shell("wm", "size", initial_size)
-        shell("wm", "density", initial_density)
         for key, value in saved_settings.items():
             if value == "null":
                 shell("settings", "delete", "system", key)

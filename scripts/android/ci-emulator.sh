@@ -35,6 +35,11 @@ stat -c 'kvm_mode=%a kvm_uid=%u kvm_gid=%g' /dev/kvm >> android/evidence/emulato
 display_args=()
 if [[ "$api:$page_size" == 35:4096 ]]; then
   # screencap captures the native framebuffer, even when wm size scales the app.
+  # Boot SystemUI at the capture density. A post-boot 160 -> 400 dpi override
+  # made an existing notification icon overlap the clock in portrait captures.
+  config="$ANDROID_AVD_HOME/swu-feasibility.avd/config.ini"
+  sed -i '/^hw\.lcd\.density[[:space:]]*=/d' "$config"
+  printf '\nhw.lcd.density=400\n' >> "$config"
   display_args=(-skin 1080x2400)
 fi
 "$ANDROID_HOME/emulator/emulator" -avd swu-feasibility -no-window -no-audio "${display_args[@]}" \
@@ -83,11 +88,16 @@ tests=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 app_id=io.github.maximorabyte.swucheckin.feasibility
 # One representative device captures all responsive variants using synthetic debug data.
 if [[ "$api:$page_size" == 35:4096 ]]; then
+  adb shell wm density > android/evidence/preview-display-density.txt
+  grep -q 'Physical density: 400' android/evidence/preview-display-density.txt
   adb install "$apk"
   python3 -m venv "$RUNNER_TEMP/swu-preview-env"
   "$RUNNER_TEMP/swu-preview-env/bin/python" -m pip install --disable-pip-version-check Pillow==13.0.0
   "$RUNNER_TEMP/swu-preview-env/bin/python" scripts/android/capture_design_previews.py \
     --serial "$(adb get-serialno)" --output android/evidence/design-previews
+  # Only keep notification/icon identifiers from this disposable emulator.
+  adb shell dumpsys notification | grep -E 'NotificationRecord\(|smallIcon=|mSmallIcon=|^[[:space:]]+icon=Icon' \
+    > android/evidence/preview-notification-icons.txt || true
   # Give the installation lifecycle tests a genuinely fresh app after the preview.
   adb uninstall "$app_id"
 fi
