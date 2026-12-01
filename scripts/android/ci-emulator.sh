@@ -12,8 +12,12 @@ mkdir -p "$ANDROID_AVD_HOME"
 case "$api:$page_size" in
   24:4096) image="system-images;android-24;default;x86_64"; memory_mb=1536; cores=2 ;;
   35:4096) image="system-images;android-35;google_apis;x86_64"; memory_mb=4096; cores=4 ;;
-  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=${EXPERIMENT_CPUS:?} ;;
+  35:16384) image="system-images;android-35;google_apis_ps16k;x86_64"; memory_mb=6144; cores=4 ;;
   *) echo 'Unsupported feasibility API' >&2; exit 1 ;;
+esac
+case "$EXPERIMENT_IMAGE" in
+  play35) image="system-images;android-35;google_apis_playstore_ps16k;x86_64"; guest_api=35 ;;
+  api36) image="system-images;android-36;google_apis_ps16k;x86_64"; guest_api=36 ;;
 esac
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools </dev/null
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n swu-feasibility --force -k "$image" -p "$ANDROID_AVD_HOME/swu-feasibility.avd"
@@ -106,8 +110,10 @@ fi
 # Measure a genuinely app-free control period on the same freshly booted guest.
 env_info=android/evidence/trial.txt
 lscpu | grep -E 'Vendor ID:|Model name:|^CPU\(s\):' > "$env_info"
-cat "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/source.properties" >> "$env_info"
+cat "$ANDROID_HOME/${image//;/\/}/source.properties" >> "$env_info"
 adb shell getprop ro.build.fingerprint >> "$env_info"
+[[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$guest_api" ]]
+initial_system_pid=$(adb shell pidof system_server | tr -d '\r')
 adb shell getconf _NPROCESSORS_ONLN >> "$env_info"
 adb shell getconf PAGE_SIZE >> "$env_info"
 packages=$(adb shell pm list packages | tr -d '\r')
@@ -149,3 +155,7 @@ for _ in $(seq 1 30); do
 done
 [[ "$ui_ready" == true ]] || { echo 'Feasibility UI readiness timed out'; exit 1; }
 adb exec-out screencap -p > android/evidence/feasibility-screen.png
+
+end_pid=$(adb shell pidof system_server | tr -d '\r')
+timeout 30s adb logcat -d -b crash > android/evidence/16k-validated-crash.log
+python3 scripts/android/verify_emulator_health.py "$initial_system_pid" "$end_pid" android/evidence/16k-validated-crash.log
