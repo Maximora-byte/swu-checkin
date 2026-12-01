@@ -12,4 +12,6 @@
 
 ![浅色与深色界面](ui-preview.png)
 
-原始截图为 API35 / 4 KB / 1080×2400 模拟器，带“界面预览 · 合成账号与状态”标识；图片来自共用界面组件的实际渲染，不是效果稿。另见 [1.5 倍字号](previews/large-text.png)。
+截图来自 API 35、4 KB 内存页模拟器上的 debug 合成预览。手机截图为 1080×2400，横屏截图为 2400×1080。
+
+[浅色](previews/light-home.png) · [深色](previews/dark-home.png) · [200% 字号](previews/large-text.png) · [宽屏侧栏](previews/wide-home.png)
