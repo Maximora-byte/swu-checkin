@@ -11,25 +11,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cores: [4, 1]
-        trial: [1, 2, 3]
-    name: 16K / ${{ matrix.cores }} CPU / trial ${{ matrix.trial }}
+        trial: [1, 2, 3, 4, 5]
+    name: 16K / final cold boot ${{ matrix.trial }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: cf2cdbaa28b888cb625ca919def0e12688ddfe8f
           fetch-depth: 0
           persist-credentials: false
+      - name: Locate the exact source of the fixed APK pair
+        run: |
+          git diff --exit-code 1f069038e3d4c2ce34136f1523308af72cf8390d HEAD -- android/app src
+          git worktree add --detach tested-source 1f069038e3d4c2ce34136f1523308af72cf8390d
+          cp scripts/android/{ci-emulator.sh,verify_emulator_health.py} tested-source/scripts/android/
       - name: Use the identical previously tested APKs in every trial
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: '15487625632'
           github-token: ${{ github.token }}
           run-id: 46643670214
-          path: android
+          path: tested-source/android
           merge-multiple: true
-      - name: Cold boot, run built-in Settings without either APK, then exercise the app
-        env:
-          EXPERIMENT_CPUS: ${{ matrix.cores }}
+      - name: Exercise the final production CI harness without a warm-up or retries
+        working-directory: tested-source
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$ANDROID_HOME/platform-tools:$JAVA_HOME/bin:$PATH"
@@ -38,6 +42,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: experiment-${{ matrix.cores }}cpu-${{ matrix.trial }}
-          path: android/evidence/
+          name: experiment-soak-${{ matrix.trial }}
+          path: tested-source/android/evidence/
           retention-days: 14
