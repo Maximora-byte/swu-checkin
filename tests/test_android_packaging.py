@@ -207,14 +207,19 @@ def test_design_preview_checks_navigation_geometry_and_rendered_card(wide, monke
     ElementTree.SubElement(
         root, "node", {"resource-id": "campus-art", "bounds": "[92,10][113,30]", "package": preview.PACKAGE}
     )
+    ElementTree.SubElement(
+        root, "node", {"resource-id": "today-date", "bounds": "[0,6][24,14]", "package": preview.PACKAGE}
+    )
     ElementTree.SubElement(root, "node", text="今日待签到", package=preview.PACKAGE)
     xml = ElementTree.tostring(root, encoding="unicode")
     image = Image.new("RGB", (128, 88), "white")
 
-    def verify(*, dark=False, rail=wide):
+    def verify(*, dark=False, rail=wide, normal_date_height=None):
         stream = BytesIO()
         image.save(stream, format="PNG")
-        preview.verify_preview(xml, stream.getvalue(), dark=dark, wide=rail, size="128x88")
+        return preview.verify_preview(
+            xml, stream.getvalue(), dark=dark, wide=rail, size="128x88", normal_date_height=normal_date_height
+        )
 
     with pytest.raises(ValueError, match="No visible status"):
         verify()
@@ -222,7 +227,12 @@ def test_design_preview_checks_navigation_geometry_and_rendered_card(wide, monke
     with pytest.raises(ValueError, match="Campus illustration"):
         verify()
     ImageDraw.Draw(image).rectangle((96, 14, 106, 24), fill="navy")
-    verify()
+    ImageDraw.Draw(image).rectangle((2, 6, 10, 9), fill="navy")
+    baseline = verify()
+    with pytest.raises(ValueError, match="normal-size date"):
+        verify(normal_date_height=baseline)
+    ImageDraw.Draw(image).rectangle((2, 6, 10, 13), fill="navy")
+    assert verify(normal_date_height=baseline) == 2 * baseline
     with pytest.raises(ValueError, match="navigation rail"):
         verify(rail=not wide)
     with pytest.raises(ValueError, match="brightness"):

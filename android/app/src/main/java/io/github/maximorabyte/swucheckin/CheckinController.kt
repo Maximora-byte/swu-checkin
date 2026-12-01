@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 
 /** Process memory survives rotation; passwords never enter saved instance state. */
 object CheckinController {
+    private const val EXPIRED_CONFIRMATION = "日期已变化，本次未提交。请重新查询今天的任务。"
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     val captcha = ManualCaptchaBroker()
@@ -84,14 +85,22 @@ object CheckinController {
 
     fun run(context: Context, operation: String, confirmed: Boolean = false) {
         if (busy || username.isBlank() || password.isEmpty()) return
-        if (operation == "checkin" && (!confirmed || !pending)) return
+        val requestDay = shanghaiDay()
+        if (operation == "checkin") {
+            if (!confirmed || status != DayStatus.Pending) return
+            if (statusDay != requestDay) {
+                resetStatus()
+                result = EXPIRED_CONFIRMATION
+                resultTime = System.currentTimeMillis()
+                return
+            }
+        }
         val user = username.trim()
         val secret = password
         val save = remember
         val app = context.applicationContext
         busy = true
         checking = operation != "diagnose"
-        val requestDay = shanghaiDay()
         resultTime = null
         result = when (operation) {
             "checkin" -> "正在提交并确认服务端状态，请勿重复操作。"
@@ -105,7 +114,7 @@ object CheckinController {
                 val active = client ?: PythonRuntime.instance(app).getModule("android_client")
                     .get("AndroidClient")!!.call(captcha, File(app.noBackupFilesDir, "manual-checkin.lock").absolutePath)
                     .also { client = it }
-                JSONObject(active.callAttr("run", operation, user, secret, confirmed).toString())
+                JSONObject(active.callAttr("run", operation, user, secret, confirmed, requestDay).toString())
             } catch (_: AccountStorageException) {
                 JSONObject().put("error", "storage_failed")
             } catch (_: Exception) {
@@ -129,6 +138,7 @@ object CheckinController {
         if (value.has("error")) return when (value.optString("error")) {
             "cancelled" -> "操作已取消。如果已发出提交请求，请刷新查询服务端状态。"
             "busy" -> "已有操作正在运行，请稍后查询。"
+            "confirmation_expired" -> EXPIRED_CONFIRMATION
             "confirmation_required" -> "请先查询，再确认手动签到。"
             "storage_failed" -> "加密保存失败，本次操作已停止。可关闭保存后重新输入。"
             else -> "操作失败，请检查网络和账号后重新查询。"

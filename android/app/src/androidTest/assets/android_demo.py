@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import struct
 import zlib
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from unittest.mock import patch
 import requests
 from android_client import AndroidClient
 
-from swu_checkin import get_info
+from swu_checkin import get_info, time_utils
 from swu_checkin.api_models import DormitoryInfo, LeaveRecords, StudentProfile, Transition
 from swu_checkin.oauth_flow import OAuthFlow
 
@@ -121,3 +122,26 @@ def make_android_demo(broker, lock_path, *, provider=None):
 
     adapter._token_provider = token
     return adapter
+
+
+def midnight_submission(lock_path):
+    """Advance Shanghai time while preparing the confirmed task, before transport."""
+
+    class Broker:
+        def isCancelled(self):
+            return False
+
+    adapter = make_android_demo(Broker(), lock_path, provider=lambda _image: "Ab12")
+    fake_now = [16 * 3_600_000 - 1]  # 23:59:59.999 in Shanghai
+    original = adapter.demo_backend.get_transition
+
+    def next_day():
+        fake_now[0] += 1
+        return original()
+
+    with (
+        patch.object(time_utils, "epoch_milliseconds", side_effect=lambda: fake_now[0]),
+        patch.object(adapter.demo_backend, "get_transition", side_effect=next_day),
+    ):
+        result = json.loads(adapter.run("checkin", USER, SECRET, True, confirmation_day=0))
+    return result.get("error", result.get("status")), adapter.demo_backend.submissions

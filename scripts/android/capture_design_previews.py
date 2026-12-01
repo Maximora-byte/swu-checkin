@@ -83,7 +83,9 @@ def verify_status_bar(image: Image.Image, height: int) -> None:
             raise ValueError("SystemUI clock and notification have insufficient separation")
 
 
-def verify_preview(xml: str, png: bytes, *, dark: bool, wide: bool, size: str) -> None:
+def verify_preview(
+    xml: str, png: bytes, *, dark: bool, wide: bool, size: str, normal_date_height: int | None = None
+) -> int:
     """Check the rendered status card and real navigation bounds in the same frame."""
     root = ElementTree.fromstring(xml)
     nodes = [n for n in root.iter("node") if n.get("package") == PACKAGE]
@@ -146,6 +148,19 @@ def verify_preview(xml: str, png: bytes, *, dark: bool, wide: bool, size: str) -
         raise ValueError("Cannot locate the overview viewport below SystemUI")
     verify_status_bar(image, int(viewport_bounds[1]))
 
+    date = image.crop(bounds("today-date")).convert("L")
+    histogram = date.histogram()
+    backdrop = histogram.index(max(histogram))
+    ink = date.point(lambda value: 255 if abs(value - backdrop) >= 48 else 0).getbbox()
+    if ink is None:
+        raise ValueError("The visible date label is missing")
+    date_height = ink[3] - ink[1]
+    # Android applies nonlinear font scaling. Require visible enlargement
+    # against the same device's normal portrait frame, not exactly 2x pixels.
+    if normal_date_height is not None and date_height < normal_date_height * 1.4:
+        raise ValueError("The large-text frame still shows a normal-size date label")
+    return date_height
+
 
 def capture(adb: str, serial: str, output: Path) -> None:
     def command(*args: str) -> bytes:
@@ -172,6 +187,7 @@ def capture(adb: str, serial: str, output: Path) -> None:
     initial_size = saved_override("size")
     initial_density = saved_override("density")
     tablet_density_applied = False
+    normal_date_height = None
     output.mkdir(parents=True, exist_ok=True)
     try:
         shell("wm", "size", "reset")
@@ -200,7 +216,16 @@ def capture(adb: str, serial: str, output: Path) -> None:
                     if attempt == 9:
                         (output / f"{name}-last.xml").write_text(xml, encoding="utf-8")
                         (output / f"{name}-last.png").write_bytes(png)
-                    verify_preview(xml, png, dark=dark, wide=wide, size=size)
+                    date_height = verify_preview(
+                        xml,
+                        png,
+                        dark=dark,
+                        wide=wide,
+                        size=size,
+                        normal_date_height=normal_date_height if name == "large-text" else None,
+                    )
+                    if name == "light-home":
+                        normal_date_height = date_height
                 except (ValueError, ElementTree.ParseError, OSError, subprocess.CalledProcessError):
                     if attempt == 9:
                         raise

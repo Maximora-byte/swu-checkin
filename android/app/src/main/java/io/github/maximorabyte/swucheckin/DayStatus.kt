@@ -16,7 +16,7 @@ internal enum class DayStatus(val title: String, val detail: String, val icon: I
 
     companion object {
         fun from(response: JSONObject): DayStatus = when {
-            response.optString("error") == "cancelled" -> Unknown
+            response.optString("error") in setOf("cancelled", "confirmation_expired") -> Unknown
             response.has("error") -> Failed
             else -> when (response.optString("status")) {
                 "probe_pending" -> Pending

@@ -46,6 +46,16 @@ MACOS_PRESENTATION = DesktopPresentation(
 )
 
 
+def _safe_operation(operation: Callable[[], Any]) -> tuple[bool, Any]:
+    try:
+        return True, operation()
+    except DesktopError as error:
+        return False, error.code if isinstance(error.code, DesktopErrorCode) else SAFE_ERROR
+    except Exception:
+        # Exception strings may contain passwords, URLs, tokens, or server payloads.
+        return False, SAFE_ERROR
+
+
 class DesktopController:
     """Run one backend operation at a time, delivering results on the UI thread."""
 
@@ -61,15 +71,7 @@ class DesktopController:
         self.callback = callback
 
         def work() -> None:
-            try:
-                value = operation()
-            except DesktopError as error:
-                self.events.put((False, error.code if isinstance(error.code, DesktopErrorCode) else SAFE_ERROR))
-            except Exception:
-                # Exception strings may contain passwords, URLs, tokens, or server payloads.
-                self.events.put((False, SAFE_ERROR))
-            else:
-                self.events.put((True, value))
+            self.events.put(_safe_operation(operation))
 
         threading.Thread(target=work, name="desktop-operation", daemon=True).start()
         return True
@@ -162,6 +164,7 @@ class DesktopApp:
         root.minsize(400, 380)
         self._register_close_handlers()
         self.view = DesktopView(self, dark=dark)
+        self._input_revision = 0
         self._last_inputs = ("", "")
         self.username.trace_add("write", self._credentials_changed)
         self.password.trace_add("write", self._credentials_changed)
@@ -177,6 +180,8 @@ class DesktopApp:
         inputs = (self.username.get().strip(), self.password.get())
         if inputs != self._last_inputs:
             self._last_inputs = inputs
+            self._input_revision += 1
+            self.progress.set("")
             self._reset_overview()
 
     def show_page(self, page: str) -> None:
@@ -199,23 +204,32 @@ class DesktopApp:
             self.append("未读取钥匙串；如需使用已存账号，请点击“读取已存账号”。")
             return
 
-        def load() -> tuple[tuple[str, str] | None, str | None]:
-            return self.backend.load_credentials(), self.backend.schedule_mode()
+        def load() -> tuple[tuple[bool, Any], tuple[bool, Any]]:
+            return _safe_operation(self.backend.load_credentials), _safe_operation(self.backend.schedule_mode)
 
-        def restored(success: bool, value: Any) -> None:
+        def restored(success: bool, value: Any) -> str | None:
             if not success:
                 self.schedule_state_known = False
                 self._sync_schedule()
-                return
-            self.schedule_state_known = True
-            credentials, self.current_schedule_mode = value
-            if credentials:
+                return None
+            (account_ok, credentials), schedule = value
+            if account_ok and credentials:
                 self.username.set(credentials[0])
                 self.password.set(credentials[1])
-            self._sync_schedule()
-            self.append("已读取本地配置；尚未连接学校服务。")
+            notices = [] if account_ok else [describe_result(credentials)]
+            schedule_error = self._apply_schedule_read(schedule)
+            if schedule_error:
+                notices.append(schedule_error)
+            return "；".join(notices) if notices else "已读取本地配置；尚未连接学校服务。"
 
         self.run("读取本地配置（不联网）", load, restored)
+
+    def _apply_schedule_read(self, outcome: tuple[bool, Any]) -> str:
+        self.schedule_state_known, mode_or_error = outcome
+        if self.schedule_state_known:
+            self.current_schedule_mode = mode_or_error
+        self._sync_schedule()
+        return "" if self.schedule_state_known else describe_result(mode_or_error)
 
     def _sync_schedule(self) -> None:
         if not self.presentation.scheduling:
@@ -223,16 +237,18 @@ class DesktopApp:
         if not self.schedule_state_known:
             self.schedule_status.set("计划任务状态未知：无法确认计划任务状态")
             self.schedule_toggle.configure(state="disabled")
+            self.schedule_toggle.state(["alternate", "!selected"])
             for control in self.mode_controls:
                 control.configure(state="disabled")
             return
         self.schedule_status.set("计划任务已启用" if self.current_schedule_mode else "计划任务已关闭")
-        self.schedule_toggle.configure(state="normal")
+        self.schedule_toggle.state(["!alternate"])
+        self.schedule_toggle.configure(state="disabled" if self.controller.busy else "normal")
         self.schedule.set(self.current_schedule_mode is not None)
         if self.current_schedule_mode:
             self.schedule_mode.set(self.current_schedule_mode)
         for control in self.mode_controls:
-            control.configure(state="disabled" if self.current_schedule_mode else "normal")
+            control.configure(state="disabled" if self.controller.busy or self.current_schedule_mode else "normal")
 
     def append(self, message: str) -> None:
         self.output.configure(state="normal")
@@ -251,16 +267,18 @@ class DesktopApp:
         self,
         label: str,
         operation: Callable[[], Any],
-        finish: Callable[[bool, Any], None] | None = None,
+        finish: Callable[[bool, Any], str | None] | None = None,
         *,
         checkin_mode: str | None = None,
     ) -> None:
         operation_day = self.day
+        input_revision = self._input_revision
 
         def completed(success: bool, value: Any) -> None:
             for control in self.controls:
                 control.configure(state="normal")
-            if checkin_mode and self.day == operation_day:
+            stale_checkin = checkin_mode and (self.day != operation_day or input_revision != self._input_revision)
+            if checkin_mode and not stale_checkin:
                 self.overview = overview_result(checkin_mode, value)
                 action = "只读查询" if checkin_mode == "probe" else "手动签到"
                 self.view.last_time.set(f"{now_shanghai():%H:%M}  ·  {action}")
@@ -268,10 +286,19 @@ class DesktopApp:
                     self.view.last_detail.set(f"尝试次数   {value.attempts} 次\n响应耗时   {value.duration_ms} 毫秒")
                 else:
                     self.view.last_detail.set(describe_result(value))
-            self.progress.set(describe_result(value) if not isinstance(value, tuple) else "已读取本地配置")
-            self.append(describe_result(value))
+            if not isinstance(value, tuple):
+                message = describe_result(value)
+                if stale_checkin:
+                    self.progress.set("")
+                    self.append(f"此前操作记录：{message}")
+                else:
+                    self.progress.set(message)
+                    self.append(message)
             if finish:
-                finish(success, value)
+                feedback = finish(success, value)
+                if feedback is not None:
+                    self.progress.set(feedback)
+                    self.append(feedback)
             self._sync_schedule()
             self.view.refresh()
 
@@ -306,12 +333,13 @@ class DesktopApp:
         if self.controller.busy or not self.presentation.explicit_credentials:
             return
 
-        def loaded(success: bool, value: Any) -> None:
+        def loaded(success: bool, value: Any) -> str | None:
             if success:
                 if value is not None:
                     self.username.set(value[0])
                     self.password.set(value[1])
-                self.append("已读取钥匙串账号（未联网）。" if value is not None else "钥匙串中尚无已存账号。")
+                return "已读取钥匙串账号（未联网）。" if value is not None else "钥匙串中尚无已存账号。"
+            return None
 
         self.run("读取钥匙串账号（不联网）", self.backend.load_credentials, loaded)
 
@@ -326,11 +354,12 @@ class DesktopApp:
         ):
             return
 
-        def removed(success: bool, _value: Any) -> None:
+        def removed(success: bool, _value: Any) -> str | None:
             if success:
                 self.username.set("")
                 self.password.set("")
-                self.append("已清除本应用的已存账号、当前输入与内存令牌。")
+                return "已清除本应用的已存账号、当前输入与内存令牌。"
+            return None
 
         self.run("清除已存账号", self.backend.delete_credentials, removed)
 
@@ -352,7 +381,8 @@ class DesktopApp:
         self.run("检测签到状态（只读）", lambda: self.backend.probe(*credentials), checkin_mode="probe")
 
     def check_in(self) -> None:
-        if self.controller.busy or not self.overview.pending or self.day != today_shanghai():
+        confirmed_day = self.day
+        if self.controller.busy or not self.overview.pending or confirmed_day != today_shanghai():
             return
         if not (credentials := self._credentials()):
             return
@@ -365,7 +395,7 @@ class DesktopApp:
             return
 
         # Native confirmation dialogs run a nested event loop and can cross midnight.
-        if self.day != today_shanghai() or not self.overview.pending:
+        if confirmed_day != today_shanghai() or not self.overview.pending:
             return
 
         def finished(success: bool, _value: Any) -> None:
@@ -373,11 +403,31 @@ class DesktopApp:
                 self.append(self.backend.last_warning)
 
         self.run(
-            "提交签到，请勿关闭窗口", lambda: self.backend.check_in(*credentials), finished, checkin_mode="checkin"
+            "提交签到，请勿关闭窗口",
+            lambda: self.backend.check_in(*credentials, confirmed_day=confirmed_day),
+            finished,
+            checkin_mode="checkin",
         )
 
     def local_status(self) -> None:
-        self.run("读取本地状态", self.backend.status_text)
+        if not self.presentation.scheduling:
+            self.run("读取本地状态", self.backend.status_text)
+            return
+
+        def load() -> tuple[tuple[bool, Any], tuple[bool, Any]]:
+            return _safe_operation(self.backend.status_text), _safe_operation(self.backend.schedule_mode)
+
+        def refreshed(success: bool, value: Any) -> str | None:
+            if success:
+                (_, status_text), schedule = value
+                schedule_error = self._apply_schedule_read(schedule)
+                message = describe_result(status_text)
+                if schedule_error:
+                    message += "\n" + schedule_error
+                return message
+            return None
+
+        self.run("读取本地状态", load, refreshed)
 
     def change_schedule(self) -> None:
         if not self.presentation.scheduling:

@@ -31,7 +31,14 @@ internal fun HomePage(state: CheckinUiState, actions: CheckinUiActions, openAcco
     val timestamp = currentShanghaiTimestamp()
     val status = if (state.statusDay == shanghaiDay(timestamp)) state.status else DayStatus.Unknown
     val colors = MaterialTheme.colorScheme
-    val hasAccount = state.username.isNotBlank() && state.password.isNotEmpty()
+    val hasUsername = state.username.isNotBlank()
+    val hasPassword = state.password.isNotEmpty()
+    val hasAccount = hasUsername && hasPassword
+    val accountSummary = when {
+        hasAccount -> "已填写"
+        hasUsername || hasPassword -> "待补全"
+        else -> "尚未填写"
+    }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         DateLabel(timestamp)
         Text("今日查寝", style = MaterialTheme.typography.headlineMedium)
@@ -64,7 +71,7 @@ internal fun HomePage(state: CheckinUiState, actions: CheckinUiActions, openAcco
     ResultCard(state)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val account: @Composable (Modifier) -> Unit = { modifier ->
-            QuickLink(R.drawable.ic_person, "校园账号", if (hasAccount) "已填写" else "尚未填写",
+            QuickLink(R.drawable.ic_person, "校园账号", accountSummary,
                 modifier, true, openAccount)
         }
         val tools: @Composable (Modifier) -> Unit = { modifier ->
