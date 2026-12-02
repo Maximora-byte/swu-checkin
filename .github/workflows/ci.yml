@@ -240,14 +240,73 @@ jobs:
           project_version="$(uv run --locked python scripts/release/verify_release_tag.py)"
           uv run --locked python scripts/release/verify_artifacts.py --expected-version "$project_version"
 
+  rust-quality:
+    needs: changes
+    if: needs.changes.outputs.preview_only != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.15"
+          enable-cache: true
+      - name: Prepare Rust and the locked Python test environment
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+          uv python install 3.13
+          uv sync --locked --all-groups --python 3.13
+          cargo fetch --locked
+      - name: Prepare Linux MSRV and cargo-deny
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --no-self-update
+          release=cargo-deny-0.22.2-x86_64-unknown-linux-musl
+          tarball="$RUNNER_TEMP/$release.tar.gz"
+          curl --fail --location --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$release.tar.gz" -o "$tarball"
+          echo "9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf  $tarball" | sha256sum --check
+          tar -xzf "$tarball" -C "$HOME/.cargo/bin" --strip-components=1 "$release/cargo-deny"
+      - name: Switch Cargo and uv to offline mode
+        run: |
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+          echo "UV_OFFLINE=1" >> "$GITHUB_ENV"
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Lint every Rust target
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run workspace tests with the prepared Python interpreter
+        env:
+          SWU_TEST_PYTHON: ${{ github.workspace }}/.venv/${{ runner.os == 'Windows' && 'Scripts/python.exe' || 'bin/python' }}
+        run: cargo test --locked --workspace --all-targets
+      - name: Check licenses, bans, sources and desktop dependency boundaries
+        if: runner.os == 'Linux'
+        run: |
+          cargo deny --frozen check licenses bans sources
+          .venv/bin/python scripts/ci/check_slint_boundary.py
+      - name: Check the minimum supported Rust version
+        if: runner.os == 'Linux'
+        run: cargo +1.89.0 check --locked --workspace
+
   quality:
     name: quality
     if: ${{ always() }}
-    needs: [changes, preview-quality, linux-quality, windows-quality, package-quality]
+    needs: [changes, preview-quality, linux-quality, windows-quality, package-quality, rust-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: 汇总 Linux、Windows 与 package 门禁
+      - name: 汇总 Linux、Windows、package 与 Rust 门禁
         env:
           SCOPE_RESULT: ${{ needs.changes.result }}
           PREVIEW_ONLY: ${{ needs.changes.outputs.preview_only }}
@@ -255,6 +314,7 @@ jobs:
           LINUX_RESULT: ${{ needs.linux-quality.result }}
           WINDOWS_RESULT: ${{ needs.windows-quality.result }}
           PACKAGE_RESULT: ${{ needs.package-quality.result }}
+          RUST_RESULT: ${{ needs.rust-quality.result }}
         run: |
           test "$SCOPE_RESULT" = "success"
           if [[ "$PREVIEW_ONLY" == true ]]; then
@@ -262,8 +322,10 @@ jobs:
             test "$LINUX_RESULT" = "skipped"
             test "$WINDOWS_RESULT" = "skipped"
             test "$PACKAGE_RESULT" = "skipped"
+            test "$RUST_RESULT" = "skipped"
           else
             test "$LINUX_RESULT" = "success"
             test "$WINDOWS_RESULT" = "success"
             test "$PACKAGE_RESULT" = "success"
+            test "$RUST_RESULT" = "success"
           fi
