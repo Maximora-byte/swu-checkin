@@ -1,0 +1,47 @@
+[graph]
+all-features = true
+
+[advisories]
+db-urls = ["https://github.com/RustSec/advisory-db"]
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[licenses]
+# GPL and AGPL are excluded. An OR expression must offer an allowed alternative.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Unpublished workspace members carry the project's root LICENSE.
+[licenses.private]
+ignore = true
+
+[[licenses.exceptions]]
+name = "slint"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "slint-build"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[bans]
+# When adding the Task 12 spike and Task 16 UI, audit locked i-slint-*
+# packages individually before granting package-specific royalty-free exceptions.
+# CI also checks the full dependency trees of the non-desktop crates.
+deny = [
+    { name = "slint", wrappers = ["swu-desktop", "swu-desktop-spike"] },
+    { name = "slint-build", wrappers = ["swu-desktop", "swu-desktop-spike"] },
+]

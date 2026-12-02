@@ -62,3 +62,10 @@ coverage/
 .coverage.*
 coverage.xml
 coverage.out
+
+# Rust build products and packaged native libraries
+/target/
+/android/app/src/main/jniLibs/
+*.onnx
+*.dll
+*.dylib
