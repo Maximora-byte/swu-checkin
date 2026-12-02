@@ -1,0 +1,239 @@
+{
+  "queries": [
+    {
+      "building": "测试园12舍",
+      "campus": "beibei",
+      "queries": [
+        "北碚 测试园十二舍",
+        "北碚 测试园12舍",
+        "测试园12舍"
+      ],
+      "tokens": [
+        "测试园十二舍",
+        "测试园12舍"
+      ]
+    },
+    {
+      "building": "荣昌校区测试园十二舍",
+      "campus": "rongchang",
+      "queries": [
+        "荣昌校区测试园十二舍"
+      ],
+      "tokens": []
+    }
+  ],
+  "fences": [
+    {
+      "campus": "beibei",
+      "latitude": 29.78,
+      "longitude": 106.38,
+      "expected": true
+    },
+    {
+      "campus": "beibei",
+      "latitude": 29.86,
+      "longitude": 106.47,
+      "expected": true
+    },
+    {
+      "campus": "beibei",
+      "latitude": 29.87,
+      "longitude": 106.38,
+      "expected": false
+    },
+    {
+      "campus": "beibei",
+      "latitude": 29.78,
+      "longitude": 106.36999999999999,
+      "expected": false
+    },
+    {
+      "campus": "rongchang",
+      "latitude": 29.37,
+      "longitude": 105.55,
+      "expected": true
+    },
+    {
+      "campus": "rongchang",
+      "latitude": 29.44,
+      "longitude": 105.63,
+      "expected": true
+    },
+    {
+      "campus": "rongchang",
+      "latitude": 29.450000000000003,
+      "longitude": 105.55,
+      "expected": false
+    },
+    {
+      "campus": "rongchang",
+      "latitude": 29.37,
+      "longitude": 105.53999999999999,
+      "expected": false
+    }
+  ],
+  "providers": [
+    {
+      "provider": "amap",
+      "building": "测试园12舍",
+      "input": {
+        "status": "1",
+        "geocodes": [
+          {
+            "formatted_address": "测试园12舍",
+            "level": "兴趣点",
+            "district": "北碚区",
+            "location": "106.40,29.8"
+          }
+        ]
+      },
+      "expected": {
+        "latitude": 29.8,
+        "longitude": 106.4
+      }
+    },
+    {
+      "provider": "amap",
+      "building": "测试园12舍",
+      "input": {
+        "status": "1",
+        "geocodes": [
+          {
+            "formatted_address": "测试园12舍",
+            "level": "兴趣点",
+            "district": "北碚区",
+            "location": "106.40,29.8"
+          },
+          {
+            "formatted_address": "测试园12舍",
+            "level": "兴趣点",
+            "district": "北碚区",
+            "location": "106.41,29.8"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "provider": "nominatim",
+      "building": "测试园12舍",
+      "input": [
+        {
+          "name": "测试园12舍",
+          "category": "building",
+          "lat": "29.8",
+          "lon": "106.40"
+        }
+      ],
+      "expected": {
+        "latitude": 29.797523168491036,
+        "longitude": 106.40403386687392
+      }
+    },
+    {
+      "provider": "nominatim",
+      "building": "测试园12舍",
+      "input": [
+        {
+          "name": "测试园12舍",
+          "category": "building",
+          "lat": "29.8",
+          "lon": "106.40"
+        },
+        {
+          "name": "测试园12舍",
+          "category": "building",
+          "lat": "29.8",
+          "lon": "106.41"
+        }
+      ],
+      "expected": null
+    }
+  ],
+  "history": [
+    {
+      "building": "测试园12舍",
+      "input": {
+        "version": 1,
+        "entries": [
+          {
+            "building_key": "c64a77b80d6d2386a5ff393268cbcc059adf6e482717d9524d205585e1018faa",
+            "latitude": 29.8,
+            "longitude": 106.4,
+            "recorded_at": "2001-02-03T12:00:00+08:00",
+            "source": "school"
+          }
+        ]
+      },
+      "expected": {
+        "latitude": 29.8,
+        "longitude": 106.4
+      }
+    },
+    {
+      "building": "测试园12舍",
+      "input": {
+        "version": 1,
+        "entries": [
+          {
+            "building_key": "c64a77b80d6d2386a5ff393268cbcc059adf6e482717d9524d205585e1018faa",
+            "latitude": 29.8,
+            "longitude": 106.4,
+            "recorded_at": "2001-02-03T12:00:00+08:00",
+            "source": "map"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "building": "测试园12舍",
+      "input": {
+        "version": 2,
+        "entries": [
+          {
+            "building_key": "c64a77b80d6d2386a5ff393268cbcc059adf6e482717d9524d205585e1018faa",
+            "latitude": 29.8,
+            "longitude": 106.4,
+            "recorded_at": "2001-02-03T12:00:00+08:00",
+            "source": "school"
+          }
+        ]
+      },
+      "expected": {
+        "latitude": 29.8,
+        "longitude": 106.4
+      }
+    },
+    {
+      "building": "测试园12舍",
+      "input": {
+        "version": 2,
+        "entries": [
+          {
+            "building_key": "c64a77b80d6d2386a5ff393268cbcc059adf6e482717d9524d205585e1018faa",
+            "latitude": 29.8,
+            "longitude": 106.4,
+            "recorded_at": "2001-02-03T12:00:00+08:00",
+            "source": "map"
+          }
+        ]
+      },
+      "expected": {
+        "latitude": 29.8,
+        "longitude": 106.4
+      }
+    }
+  ],
+  "wgs84_to_gcj02": [
+    {
+      "latitude": 29.8,
+      "longitude": 106.4,
+      "tolerance": 1e-09,
+      "expected": {
+        "latitude": 29.797523168491036,
+        "longitude": 106.40403386687392
+      }
+    }
+  ]
+}
