@@ -29,14 +29,23 @@ GitHub Actions 适合没有长期在线主机的用户，但 scheduled workflow 
 
 进入 fork：**Settings → Secrets and variables → Actions → New repository secret**。
 
-| Secret | 内容 |
-| --- | --- |
-| `SWU_USERNAME` | 校园网账号/学号 |
-| `SWU_PASSWORD` | 校园网密码 |
+| Secret | 必填 | 内容 |
+| --- | :---: | --- |
+| `SWU_USERNAME` | 是 | 校园网账号/学号（任何模式均必填，客户端会强制校验返回学号一致） |
+| `SWU_PASSWORD` | 条件必填 | 校园网密码（与 `SWU_TOKEN` 至少配置其一；建议始终保留） |
+| `SWU_TOKEN` | 可选 | 预置 `fighter-auth-token`（映射为 `SWUDK_AUTH_TOKEN`），用于学校 OAuth 故障期间的临时应急 |
+
+workflow 的配置检查接受以下三种组合：
+
+- `SWU_USERNAME` + `SWU_PASSWORD`（常规无人值守模式）
+- `SWU_USERNAME` + `SWU_TOKEN`（纯令牌临时模式）
+- `SWU_USERNAME` + `SWU_PASSWORD` + `SWU_TOKEN`（**故障应急期间推荐**）
+
+同时配置三者时，CLI 优先校验 `SWU_TOKEN`；若令牌过期（HTTP 401/403），会记录 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至账号密码认证，待学校认证恢复后即可平滑接管。纯令牌模式下令牌过期会直接以状态 `4`（`data_error`，不重试）fail-closed 失败；令牌格式非法或与 `SWU_USERNAME` 学号不匹配时也会立即 fail-closed，绝不静默回退。`of.swu.edu.cn` 服务端 token TTL 不公开（通常短于 24 小时），`SWU_TOKEN` 仅作临时应急方案，不是长期无人值守替代；手动获取方式见 [故障排查](docs/troubleshooting.md)。
 
 GitHub 页面不会回显 Secret 明文；workflow 只会把明确引用的 Secret 在 job 运行时注入环境变量。不要运行未经审阅的 fork 代码，也不要把值写到 Variables、workflow、Issue 或日志。
 
-这里的 Secret 名是 `SWU_USERNAME` / `SWU_PASSWORD`；workflow 将它们映射到 CLI 使用的 `SWUDK_USERNAME` / `SWUDK_PASSWORD`，不要把两组名称混用。
+这里的 Secret 名是 `SWU_USERNAME` / `SWU_PASSWORD` / `SWU_TOKEN`；workflow 通过 `matrix.account` 将它们分别映射到 CLI 使用的 `SWUDK_USERNAME` / `SWUDK_PASSWORD` / `SWUDK_AUTH_TOKEN`，不要把两组名称混用。
 
 ## 3. 首次手动验证
 
@@ -59,12 +68,18 @@ matrix:
     - name: "账号1"
       username_secret: SWU_USERNAME
       password_secret: SWU_PASSWORD
-    - name: "账号2"
-      username_secret: SWU_USERNAME_2
-      password_secret: SWU_PASSWORD_2
+      token_secret: SWU_TOKEN
+    # - name: "账号2"
+    #   username_secret: SWU_USERNAME_2
+    #   password_secret: SWU_PASSWORD_2
+    #   token_secret: SWU_TOKEN_2
+    # - name: "账号3"
+    #   username_secret: SWU_USERNAME_3
+    #   password_secret: SWU_PASSWORD_3
+    #   token_secret: SWU_TOKEN_3
 ```
 
-再添加 `SWU_USERNAME_2`、`SWU_PASSWORD_2`。更多账号依次使用新的 Secret 名称。`name` 只是日志标签，不要写学号、手机号或真实姓名等敏感信息。
+再添加 `SWU_USERNAME_2`、`SWU_PASSWORD_2`（以及按需可选的 `SWU_TOKEN_2`；未创建对应令牌 Secret 时自动使用账号密码认证）。更多账号依次使用新的 Secret 名称。`name` 只是日志标签，不要写学号、手机号或真实姓名等敏感信息。
 
 matrix 使用 `fail-fast: false`：一个账号失败不会取消其他账号；每个账号有独立 job 和结果。
 
@@ -136,7 +151,7 @@ fi
 - 固定状态名称、固定公开 message 与 code 一致，且 code 适用于 checkin；
 - `attempts` 是至少为 1 的整数，`duration_ms` 是非负整数，不能用布尔值代替整数。
 
-畸形输出、未知状态码或 schema 不匹配会进入 `OUTPUT_ERROR`；缺失账号或密码直接进入 `CONFIG_ERROR`。解析成功仅表示结构有效，不代表签到成功。状态与退出码的对应关系见 [CLI 参考](docs/cli-reference.md)。
+畸形输出、未知状态码或 schema 不匹配会进入 `OUTPUT_ERROR`；缺失账号，或同时缺失密码与令牌直接进入 `CONFIG_ERROR`。解析成功仅表示结构有效，不代表签到成功。状态与退出码的对应关系见 [CLI 参考](docs/cli-reference.md)。
 
 当前 `main` 的“执行签到” step 使用 `continue-on-error: true`，以便继续走通知与最终检查。“汇总签到执行结果”统一计算 `execution_result.outputs.ok`：只有执行 step 的 `outcome == success`、CLI exit code 为 `0`、严格校验后的状态为 `1/2/5` 才为 `true`。邮件条件与最终 job 检查都读取这个汇总结果；成功状态 JSON 搭配非零退出码、解析失败或 step 失败均不会被绿色结果掩盖。通知成功也不会把原本失败的签到 job 改为成功。
 
@@ -156,9 +171,9 @@ fi
 
 ## 故障排查
 
-- **Secret 未配置**：核对名称和 matrix 中的 `username_secret` / `password_secret`；
+- **Secret 未配置**：核对名称和 matrix 中的 `username_secret` / `password_secret` / `token_secret`，确认已配置账号且至少配置了密码或令牌其一；
 - **状态 3**：验证账号密码与账号状态；
-- **状态 4**：检查学校服务、网络和脱敏异常类型，见 [故障排查](docs/troubleshooting.md)；
+- **状态 4**：检查学校服务、网络和脱敏异常类型；如遇学校 OAuth 故障或纯令牌模式过期，见 [故障排查](docs/troubleshooting.md)；
 - **一个账号失败**：打开该账号独立 job，不要从其他账号成功推断它也成功；
 - **邮件没发**：检查五个邮件 Secret 和 `检查邮件通知配置` step；
 - **cron 延迟**：这是 GitHub 调度限制；时间敏感时迁移到 systemd 或 Windows。

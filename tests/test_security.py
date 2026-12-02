@@ -1,12 +1,15 @@
 import ast
+import io
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import requests
 
-from swu_checkin import oauth_flow
+from swu_checkin import cli, oauth_flow
 from swu_checkin.auth import AuthError, AuthFailureReason
+from swu_checkin.client import SessionExpiredError
 from swu_checkin.get_info import (
     _get_token,
     debug_print,
@@ -15,6 +18,7 @@ from swu_checkin.get_info import (
     validate_cas_callback_response,
     validate_idm_login_response,
 )
+from swu_checkin.service import CheckinService
 
 
 def test_safe_print_suppresses_sensitive_values(capsys: pytest.CaptureFixture[str]):
@@ -237,3 +241,77 @@ def test_all_oauth_discovery_raises_use_fixed_enum_detail_and_safe_logging():
                 assert not (isinstance(inner.value, ast.Name) and inner.value.id == handler.name)
                 if isinstance(inner.value, ast.Attribute) and isinstance(inner.value.value, ast.Name):
                     assert not (inner.value.value.id == handler.name and inner.value.attr == "args")
+
+
+def test_auth_token_canary_never_leaks_across_cli_service_or_debug_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+):
+    canary = "canary-fighter-auth-token-9f8e7d6c5b"
+    monkeypatch.setenv("SWUDK_DEBUG_CREDENTIALS", "1")
+    monkeypatch.setenv("SWUDK_USERNAME", "20260000000")
+    monkeypatch.delenv("SWUDK_PASSWORD", raising=False)
+    monkeypatch.setenv("SWUDK_AUTH_TOKEN", canary)
+    monkeypatch.setenv("SWUDK_LOCK_FILE", str(tmp_path / "checkin.lock"))
+    monkeypatch.delenv("SWUDK_PROBE_ONLY", raising=False)
+    monkeypatch.delenv("SWUDK_STATUS_FILE", raising=False)
+
+    # 1. Service diagnostics on expiry fallback and malformed token
+    diagnostics: list[str] = []
+    stale_client = Mock()
+    stale_client.get_student_id.side_effect = SessionExpiredError(canary)
+    store = Mock()
+    store.get.return_value = None
+    service = CheckinService(
+        auth_token=canary,
+        token_provider=Mock(side_effect=AuthError(AuthFailureReason.CREDENTIAL_REJECTED)),
+        client_factory=lambda *_args: stale_client,
+        token_store=store,
+        diagnostic=diagnostics.append,
+    )
+    assert service.run_checkin("20260000000", "password", max_attempts=1).status == "login_failed"
+    assert all(canary not in message for message in diagnostics)
+
+    bad_canary = f"{canary}\nX-Injected: 1"
+    malformed_diagnostics: list[str] = []
+    malformed_service = CheckinService(
+        auth_token=bad_canary,
+        token_store=store,
+        diagnostic=malformed_diagnostics.append,
+    )
+    assert malformed_service.run_checkin("20260000000", "password", max_attempts=1).status == "data_error"
+    assert all(canary not in message for message in malformed_diagnostics)
+
+    # 2. CLI run --json / probe --json / doctor when unexpected exception carries canary
+    monkeypatch.setattr(cli, "run_checkin", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError(canary)))
+    assert cli.main(["run", "--json"]) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["status"] == "data_error"
+    assert canary not in captured.out + captured.err
+
+    monkeypatch.setattr(cli, "run_probe", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError(canary)))
+    assert cli.main(["probe", "--json"]) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["status"] == "data_error"
+    assert canary not in captured.out + captured.err
+
+    class FailingDoctorService:
+        def __init__(self, *, timeout, auth_token=None):
+            _ = timeout, auth_token
+
+        def diagnose(self, *_args, **_kwargs):
+            raise RuntimeError(canary)
+
+        def import_auth_token(self, *_args, **_kwargs):
+            raise RuntimeError(canary)
+
+    monkeypatch.setattr(cli, "CheckinService", FailingDoctorService)
+    assert cli.main(["doctor"]) == 1
+    captured = capsys.readouterr()
+    assert canary not in captured.out + captured.err
+
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(f"{canary}\n"))
+    assert cli.main(["import-token", "--stdin"]) == 1
+    captured = capsys.readouterr()
+    assert canary not in captured.out + captured.err

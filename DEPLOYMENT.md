@@ -26,7 +26,7 @@ swu-checkin.service (专用 swu-checkin 用户)
 - Python 3.13，严格使用 `uv.lock`；
 - 代码位于版本化 release 目录，`/opt/swu-checkin` 是可回滚 symlink；
 - 主任务和 probe 使用无登录 shell 的 `swu-checkin` 用户；
-- 账号密码保存在 `/etc/swu-checkin/credentials.env`，权限 `0600 root:root`；认证 token 另由受限缓存保存，不能把缓存当成普通状态文件分享；
+- 账号密码（及可选临时预置 `SWUDK_AUTH_TOKEN`）保存在 `/etc/swu-checkin/credentials.env`，权限 `0600 root:root`；认证缓存另保存在 `/var/lib/swu-checkin/auth-token-cache`（POSIX `0600`），不能把缓存当成普通状态文件分享；
 - 正式服务显式使用 `/var/lib/swu-checkin/checkin.lock`，避免定时与手动 service 并发；
 - timer 设置 `Persistent=false`，主机错过窗口后不会补跑过期任务；
 - 启用 timer 前必须通过只读 probe。
@@ -106,6 +106,39 @@ sudo swu-checkin-set-credentials
 
 不要用 `echo` 把真实密码拼进 shell 命令，也不要把凭据写入仓库或普通 `.env` 文件。
 
+### 可选：学校 OAuth 故障期间配置预置令牌（临时方案）
+
+当学校 OAuth 登录链出现临时故障（例如 2026-12-02 的 `:443` 跳转不匹配，获取方式与限制见 [故障排查](docs/troubleshooting.md)）时，可通过以下任一方式向 systemd 部署提供外部获取的 `fighter-auth-token`（`SWUDK_USERNAME` 始终必填，客户端会在线验证 `GET /gateway/fighter-middle/api/auth/user` 并强制要求 `student_id == SWUDK_USERNAME`）：
+
+1. **写入 `/etc/swu-checkin/credentials.env`（保持 `0600 root:root`）**
+   - 在已有 `SWUDK_USERNAME` 与 `SWUDK_PASSWORD` 基础上，使用 `sudoedit /etc/swu-checkin/credentials.env` 追加 `SWUDK_AUTH_TOKEN=<token>`。
+   - `swu-checkin.service` 与 `swu-checkin-probe.service` 均读取该文件；环境变量提供的 `SWUDK_AUTH_TOKEN` **不会**写入 `TokenStore`。
+   - 建议保留 `SWUDK_PASSWORD`：令牌过期（HTTP 401/403）时会记录 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至缓存/密码认证；若移除密码，令牌过期会以状态 `4`（`data_error`，不重试）直接 fail-closed。学校恢复后从 `credentials.env` 删除该行即可。
+2. **导入至 `/var/lib/swu-checkin/auth-token-cache`（不改动 `credentials.env`）**
+   - 正式服务设置了 `SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json`，会自动使用同目录的 `auth-token-cache`。使用无回显 `getpass` 提示导入：
+     ```bash
+     sudo -u swu-checkin env \
+       SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json \
+       SWUDK_USERNAME='<学号>' \
+       /opt/swu-checkin/.venv/bin/swu-checkin import-token
+     ```
+   - 或通过 `--stdin` 从标准输入读取（刻意不提供 `--token` 参数，勿用 `echo <token> | ...` 留痕在 shell 历史中，可重定向自 `0600` 临时文件并在导入后立即删除）：
+     ```bash
+     sudo -u swu-checkin env \
+       SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json \
+       SWUDK_USERNAME='<学号>' \
+       /opt/swu-checkin/.venv/bin/swu-checkin import-token --stdin
+     ```
+   - `import-token` 在线核对学号通过后才原子写入 `0600` 缓存，不获取正式锁、不写 `status.json`、不提交签到。清理该缓存可使用同环境变量前缀运行 `clear-token`：
+     ```bash
+     sudo -u swu-checkin env \
+       SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json \
+       SWUDK_USERNAME='<学号>' \
+       /opt/swu-checkin/.venv/bin/swu-checkin clear-token
+     ```
+
+`of.swu.edu.cn` 服务端 `fighter-auth-token` TTL 不公开（通常短于 24 小时），上述做法仅用于等待学校修复期间的临时应急，不是长期无人值守替代方案。勿将令牌写入命令行参数、日志、Issue 或普通 `.env` 文件。
+
 ## 5. 可选 Telegram 汇总
 
 Telegram 通知依赖 `/usr/bin/openclaw`，以及 root 账号下已经可用的 Telegram 通道（默认 account 为 `default`）。目标只写在 root-only 文件：
@@ -173,7 +206,7 @@ sudo journalctl -u swu-checkin-notify.service -n 50 --no-pager
 
 正式服务创建 `/var/lib/swu-checkin`（`0770 swu-checkin:swu-checkin`），原子写入 `status.json`（`0640`）。它只保留当天最近 10 次顶层运行；probe 不写运行状态，首次正式运行前没有状态文件是正常情况。认证缓存为同目录的 `auth-token-cache`（POSIX `0600`，不是加密文件）；不得随状态文件一起上传或打印。
 
-提供的 probe unit 没有设置正式服务的 `SWUDK_STATUS_FILE`，因此不保证读取 `/var/lib/swu-checkin/auth-token-cache`；它适合验证凭据和只读接口，不应拿它的成功证明正式服务缓存一定正常。
+提供的 probe unit 会读取 `/etc/swu-checkin/credentials.env`（包括其中的 `SWUDK_AUTH_TOKEN`），但没有设置正式服务的 `SWUDK_STATUS_FILE`，因此不会读取 `/var/lib/swu-checkin/auth-token-cache`；它适合验证 `credentials.env` 与只读接口，不应拿它的成功证明正式服务缓存一定正常。若采用 `import-token` 写入 `/var/lib/swu-checkin/auth-token-cache`，验证该缓存时需以 `swu-checkin` 用户显式携带 `SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json` 执行只读 `probe`。
 
 probe 是 oneshot，正常完成后通常显示 `inactive (dead)`；结合 `systemctl start` 的退出码、`Result` 和 `ExecMainStatus` 判断，不要仅凭 inactive 判为失败：
 

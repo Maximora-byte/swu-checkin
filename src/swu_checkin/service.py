@@ -115,11 +115,38 @@ class _AttemptOutcome:
 
 @dataclass(frozen=True)
 class _AuthenticatedSession:
-    """An authenticated client, its validated student, and whether it came from the token cache."""
+    """An authenticated client, its validated student, and token source metadata."""
 
     client: SwuClient
     student: StudentProfile
     from_cache: bool
+    from_supplied_token: bool = False
+
+
+def _token_validation_error() -> _StagedAuthError:
+    return _StagedAuthError(
+        AuthFailureReason.TOKEN_EXCHANGE_FAILED,
+        _FailureStage.TOKEN_VALIDATION,
+        "认证令牌校验异常",
+        retryable=False,
+    )
+
+
+def _normalize_auth_token(token: str | None) -> str | None:
+    """Validate an external bearer token before it can reach HTTP headers."""
+
+    if token is None:
+        return None
+    if (
+        not isinstance(token, str)
+        or not token
+        or token != token.strip()
+        or len(token) > 512
+        or not token.isascii()
+        or any(ord(ch) <= 32 or ord(ch) == 127 for ch in token)
+    ):
+        raise _token_validation_error()
+    return token
 
 
 @dataclass(frozen=True)
@@ -331,6 +358,7 @@ class ServiceOptions(TypedDict, total=False):
     diagnostic: Callable[[str], None]
     token_store: TokenStoreProtocol
     retry_jitter: Callable[[float], float]
+    auth_token: str | None
 
 
 def random_retry_jitter(wait: float) -> float:
@@ -357,6 +385,7 @@ class CheckinService:
         diagnostic: Callable[[str], None] = print,
         token_store: TokenStoreProtocol | None = None,
         retry_jitter: Callable[[float], float] = _no_retry_jitter,
+        auth_token: str | None = None,
     ):
         self.timeout = timeout
         self._token_provider = token_provider or authenticate_token
@@ -366,6 +395,7 @@ class CheckinService:
         self._diagnostic = diagnostic
         self._token_store = token_store or TokenStore()
         self._retry_jitter = retry_jitter
+        self._auth_token = auth_token
 
     def _delete_cached_token(self, username: str) -> None:
         try:
@@ -450,7 +480,28 @@ class CheckinService:
         *,
         read_token_cache: bool = True,
         write_token_cache: bool = True,
+        use_supplied_token: bool = True,
     ) -> _AuthenticatedSession:
+        if use_supplied_token:
+            supplied = _normalize_auth_token(self._auth_token)
+            if supplied is not None:
+                try:
+                    client, student_id = self._validate_token(supplied)
+                except _TokenInvalid:
+                    if password:
+                        self._diagnostic("预置认证令牌已失效，回退至账号密码认证")
+                    else:
+                        raise _token_validation_error() from None
+                else:
+                    if student_id != username:
+                        raise _token_validation_error()
+                    return _AuthenticatedSession(
+                        client=client,
+                        student=StudentProfile(student_id),
+                        from_cache=False,
+                        from_supplied_token=True,
+                    )
+
         cached = None
         if read_token_cache:
             try:
@@ -467,6 +518,9 @@ class CheckinService:
                     return _AuthenticatedSession(client=client, student=StudentProfile(student_id), from_cache=True)
                 self._delete_cached_token(username)
 
+        if not password:
+            raise _token_validation_error()
+
         try:
             token = self._token_provider(username, password, self.timeout)
         except AuthError as error:
@@ -476,25 +530,32 @@ class CheckinService:
         try:
             client, student_id = self._validate_token(token)
         except _TokenInvalid:
-            raise _StagedAuthError(
-                AuthFailureReason.TOKEN_EXCHANGE_FAILED,
-                _FailureStage.TOKEN_VALIDATION,
-                "认证令牌校验异常",
-                retryable=False,
-            ) from None
+            raise _token_validation_error() from None
         if student_id != username:
-            raise _StagedAuthError(
-                AuthFailureReason.TOKEN_EXCHANGE_FAILED,
-                _FailureStage.TOKEN_VALIDATION,
-                "认证令牌校验异常",
-                retryable=False,
-            )
+            raise _token_validation_error()
         if write_token_cache:
             try:
                 self._token_store.save(username, token, student_id)
             except (OSError, TokenStoreError):
                 pass
         return _AuthenticatedSession(client=client, student=StudentProfile(student_id), from_cache=False)
+
+    def import_auth_token(self, username: str, token: str) -> StudentProfile:
+        """Validate an external bearer token against the requested username and store it."""
+
+        if not isinstance(username, str) or not username:
+            raise _token_validation_error()
+        normalized_token = _normalize_auth_token(token)
+        if normalized_token is None:
+            raise _token_validation_error()
+        try:
+            _client, student_id = self._validate_token(normalized_token)
+        except _TokenInvalid:
+            raise _token_validation_error() from None
+        if student_id != username:
+            raise _token_validation_error()
+        self._token_store.save(username, normalized_token, student_id)
+        return StudentProfile(student_id)
 
     def _authenticated_client(
         self,
@@ -641,14 +702,26 @@ class CheckinService:
         try:
             return self._prepare_pre_submit_with_session(session)
         except _StagedSessionExpired as failure:
-            if not session.from_cache or not allow_cached_session_recovery:
+            recoverable = allow_cached_session_recovery and (
+                session.from_cache or (session.from_supplied_token and bool(password))
+            )
+            if not recoverable:
                 raise _StageFailure(
                     failure.stage,
                     "认证会话失效",
                 ) from None
 
-        self._delete_cached_token(username)
-        fresh = self._authenticated_session(username, password, read_token_cache=False)
+        if session.from_cache:
+            self._delete_cached_token(username)
+        elif session.from_supplied_token:
+            self._diagnostic("预置认证令牌已失效，回退至账号密码认证")
+
+        fresh = self._authenticated_session(
+            username,
+            password,
+            read_token_cache=False,
+            use_supplied_token=False,
+        )
         try:
             return self._prepare_pre_submit_with_session(fresh)
         except _StagedSessionExpired as failure:

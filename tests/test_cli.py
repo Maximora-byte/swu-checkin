@@ -16,6 +16,7 @@ def _result(status: CheckinStatus, *, mode: str = "checkin", attempts: int = 1) 
 def credentials(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setenv("SWUDK_USERNAME", "student")
     monkeypatch.setenv("SWUDK_PASSWORD", "password")
+    monkeypatch.delenv("SWUDK_AUTH_TOKEN", raising=False)
     monkeypatch.setenv("SWUDK_LOCK_FILE", str(tmp_path / "checkin.lock"))
     monkeypatch.delenv("SWUDK_PROBE_ONLY", raising=False)
     monkeypatch.delenv("SWUDK_STATUS_FILE", raising=False)
@@ -143,11 +144,12 @@ def test_formal_run_acquires_lock_before_credentials(monkeypatch, tmp_path):
     lock_path = tmp_path / "checkin.lock"
     monkeypatch.setenv("SWUDK_LOCK_FILE", str(lock_path))
 
-    def credentials_while_locked(*, json_output):
+    def credentials_while_locked(*, json_output, allow_token_only=False):
         assert json_output is False
+        assert allow_token_only is True
         contender = RuntimeLock(lock_path)
         assert contender.acquire() is False
-        return "student", "password"
+        return "student", "password", ""
 
     monkeypatch.setattr(cli, "_credentials", credentials_while_locked)
     monkeypatch.setattr(cli, "run_checkin", lambda *_args, **_kwargs: _result(CheckinStatus.SUCCESS))

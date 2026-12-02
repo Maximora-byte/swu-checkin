@@ -24,7 +24,7 @@ sudo journalctl -u swu-checkin.service -n 100 --no-pager
 sudo -u swu-checkin /opt/swu-checkin/.venv/bin/swu-checkin status --file /var/lib/swu-checkin/status.json
 ```
 
-`doctor` 使用 fresh authentication，不读写 token cache；认证通过后分别检查请假、学生、宿舍和任务接口，全部检查通过才退出 `0`。它不表示现在有任务或本人在寝。`probe` 不提交签到或写正式运行状态，但可能更新初始身份校验失效的 cache；业务读取阶段才失效的 cache 不自动恢复。二者不会获取正式运行锁。
+`doctor` 默认使用 fresh authentication，也支持可选环境变量 `SWUDK_AUTH_TOKEN`，但不读写 token cache；认证通过后分别检查请假、学生、宿舍和任务接口，全部检查通过才退出 `0`。它不表示现在有任务或本人在寝。`probe` 不提交签到或写正式运行状态，但可能更新初始身份校验失效的 cache；业务读取阶段才失效的 cache 不自动恢复。二者（以及 `import-token` / `clear-token`）均不会获取正式运行锁。
 
 ## 状态码 3：登录失败
 
@@ -48,8 +48,8 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
 
 | 安全阶段 | 对应边界 | 建议 |
 | --- | --- | --- |
-| `auth` | fresh authentication / OAuth/CAS | 检查官方登录与网络；仅提供脱敏认证结构 |
-| `token_validation` | token 的学生身份校验 | 对比 fresh-auth 的 `doctor` 与使用 cache 的 probe；不要贴 token |
+| `auth` | fresh authentication / OAuth/CAS | 检查官方登录与网络；若遇 2026-12-02 `:443` 跳转故障见下文临时令牌方案；仅提供脱敏认证结构 |
+| `token_validation` | token 的学生身份校验 | 核对 `SWUDK_USERNAME` 是否与令牌归属学号一致，对比 `doctor` 与 `probe`；不要贴 token |
 | `leave` | 请假读取、分页和策略 | 未确认完整性或状态时不会假定无请假 |
 | `transition` | 今日任务读取与待签到校验 | 无任务是 code 0；非法任务结构是 code 4 |
 | `student_profile` / `dormitory` | 构造提交前的学生/宿舍校验 | 结构不明时停止，不手改 payload |
@@ -59,6 +59,38 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
 正式调用默认最多 3 次外层尝试，只对无任务、认证网络分类和提交前可识别的瞬时传输错误重试；schema、JSON、未知业务结构及非瞬时业务错误不会盲目重试。完整规则见 [CLI 参考](cli-reference.md)。
 
 不要把所有数据错误都解释为 token 失效。初始身份校验可以处理明确 token 拒绝/账号绑定不一致；通过初始校验后的 cached session 只有在提交前收到明确 HTTP 401/403 或顶层业务 `code` 401/403 时，正式流程才清 cache 并 fresh-auth 一次。若旧发行版不含当前修复，升级时应一起更新代码、文档和锁文件；不要仅手动清除所有状态。
+
+## 2026-12-02 学校 OAuth `:443` 故障与预置令牌临时方案
+
+### 现象与成因
+
+2026-12-02 起，`of.swu.edu.cn` 下发的授权跳转中 `redirect_uri` 携带显式默认端口 `:443`，而 `uaaap.swu.edu.cn`（`SWU_CAS2_FEDERAL`）将其判定为 `未认证授权的服务`。客户端按安全边界拒绝非预期状态，在 OAuth 发现流程 Stage 2 触发 `OAuthDiscoveryError (unexpected_status)`（业务状态码 `4`，`stage=auth`）。
+
+仅在客户端剥离 `:443` 并不能解决该服务端配置不匹配：强行去除 `:443` 后，最终跳回 `of.swu.edu.cn` 回调时会触发学校服务端 `500 第三方授权异常`。因此客户端不会猜测式篡改回调 URL。详细协议边界见 [OAuth 登录发现说明](oauth-login-discovery.md)。
+
+### 手动浏览器获取 `fighter-auth-token` 临时方案
+
+在学校修复 `SWU_CAS2_FEDERAL` 注册配置前，可先在可信浏览器中借用未受影响的登录方式取得当前会话令牌：
+
+1. 打开 `https://of.swu.edu.cn/`，选择未受该 OAuth 故障影响的登录方式（例如钉钉扫码、短信或邮箱验证码）完成登录。
+2. 等待页面完成跳转并回到 `https://of.swu.edu.cn/#/...`。
+3. 打开浏览器 DevTools，任选一种方式读取令牌：
+   - 在 Console 执行：
+     ```js
+     localStorage.getItem("access_token") || sessionStorage.getItem("access_token")
+     ```
+   - 或在 Network 面板查看发往 `/gateway/...` 的请求头 `fighter-auth-token`。
+4. 始终同时配置 `SWUDK_USERNAME`，再按部署方式导入或注入令牌：
+   - **本机写入平台 TokenStore（推荐本机使用）**：运行 `swu-checkin import-token`（无回显 `getpass` 粘贴）或 `swu-checkin import-token --stdin`（从标准输入读取）。命令会在线请求 `GET /gateway/fighter-middle/api/auth/user` 验证 `student_id == SWUDK_USERNAME`，校验通过后才原子写入平台 `TokenStore`（POSIX `0600` / Windows DPAPI）；不再需要时运行 `swu-checkin clear-token` 清理。两者均不获取运行锁、不写 `status.json`、不提交签到。
+   - **环境变量 `SWUDK_AUTH_TOKEN`**：支持 `run`、`probe`、`doctor` 及默认入口（不适用于强制交互的 `setup`），认证优先级为 `SWUDK_AUTH_TOKEN` → 本地 `TokenStore` → `SWUDK_PASSWORD` OAuth 登录；环境变量传入的令牌**不会**写入 `TokenStore`。建议同时保留 `SWUDK_PASSWORD`：令牌过期（HTTP 401/403）时会记录 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至本地缓存/账号密码认证；未设置 `SWUDK_PASSWORD`（纯令牌模式）时则直接以状态 `4`（`data_error`，不重试）fail-closed 终止，不弹出 `getpass`。
+   - **GitHub Actions / Linux systemd**：Actions 可在 Repository Secrets 中配置可选 `SWU_TOKEN`（推荐同时保留 `SWU_PASSWORD`，见 [GitHub Actions 指南](../GITHUB_ACTIONS.md)）；systemd 可将 `SWUDK_AUTH_TOKEN` 写入 `0600 root:root` 的 `/etc/swu-checkin/credentials.env`，或使用 `swu-checkin import-token` 导入 `/var/lib/swu-checkin/auth-token-cache`（见 [Linux systemd 部署](../DEPLOYMENT.md)）。
+5. 导入或配置完成后，先执行只读 `swu-checkin probe` 或 `swu-checkin doctor` 确认令牌有效且学号一致，切勿直接拿正式签到做验证。
+
+### 安全与有效期限制
+
+- **切勿泄露令牌**：禁止将 token 贴入日志、Issue、PR、截图或命令行参数。`import-token` 刻意不提供 `--token` 参数，防止令牌留在进程列表或 shell 历史中。
+- **格式与身份绑定严格 fail-closed**：空值、含空白/控制字符、非 ASCII 或超过 512 字符的令牌会在发出任何 HTTP 请求前直接被拒绝；若服务端返回的 `student_id` 与 `SWUDK_USERNAME` 不一致，立即 fail-closed，绝不静默回退。
+- **仅作短期应急**：`of.swu.edu.cn` 对 `fighter-auth-token` 的服务端 TTL 不公开（通常短于 24 小时），因此该机制只是等待学校修复 `SWU_CAS2_FEDERAL` 期间的临时方案，**不是**可替代账号密码的长期无人值守方案。
 
 ## 安全诊断如何解读
 
@@ -81,7 +113,7 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
 ## probe、doctor 与正式运行结果不同
 
 - `probe` 复用可用 cache，也可能在初始身份校验失败时删除/替换它；不恢复后续业务失效的 cache
-- `doctor` fresh-auth、不读写 cache，检查全部只读接口；没有今日任务或有效请假也可通过接口检查
+- `doctor` 默认 fresh-auth，也支持可选 `SWUDK_AUTH_TOKEN`，但不读写 cache，检查全部只读接口；没有今日任务或有效请假也可通过接口检查
 - 正式运行可对提交前业务阶段失效的 cached session 做一次受限恢复，并按允许类型重试
 - 正式 CLI/桌面运行受共享锁保护；probe/doctor 不受该锁影响
 

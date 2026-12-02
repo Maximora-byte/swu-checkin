@@ -7,10 +7,12 @@
 | 命令 | 是否访问网络 | 是否提交签到 | 是否读写 TokenStore | 用途 |
 | --- | :---: | :---: | :---: | --- |
 | `swu-checkin setup` | 是 | 否 | 否 | 始终交互输入账号密码，验证只读接口；不保存凭据 |
-| `swu-checkin doctor` | 是 | 否 | 否 | 使用环境变量或交互凭据，输出 Runtime、Credentials 和 5 项接口诊断 |
+| `swu-checkin doctor` | 是 | 否 | 否 | 使用环境变量（含可选 `SWUDK_AUTH_TOKEN`）或交互凭据，输出 Runtime、Credentials 和 5 项接口诊断 |
 | `swu-checkin probe` | 是 | 否 | 是 | 一次只读业务检查；可更新初始身份校验失效的 cache，不恢复业务阶段失效的 cache |
 | `swu-checkin run` | 是 | 可能 | 是 | 正式签到；运行锁、受限重试、最多一次签到提交 POST |
 | `swu-checkin status` | 否 | 否 | 否 | 读取已有非敏感状态文件 |
+| `swu-checkin import-token` | 是 | 否 | 是 | 实时校验 `fighter-auth-token` 与 `SWUDK_USERNAME` 一致后原子写入本地 TokenStore；不写状态、不提交签到 |
+| `swu-checkin clear-token` | 否 | 否 | 是 | 删除 `SWUDK_USERNAME` 在本地 TokenStore 中缓存的 token；不写状态、不提交签到 |
 | `swu-checkin` | 是 | 可能 | 是 | 无子命令兼容入口；默认正式运行，受只读开关影响 |
 
 这里“只读”指不调用签到提交接口。认证和部分查询仍会使用 HTTP POST；不能用 HTTP 方法判断是否执行签到。
@@ -21,6 +23,9 @@ swu-checkin run --help
 swu-checkin probe --help
 swu-checkin status --help
 swu-checkin status --file /absolute/path/status.json
+swu-checkin import-token
+swu-checkin import-token --stdin
+swu-checkin clear-token
 ```
 
 源码环境可给命令加 `uv run --locked --no-dev` 前缀。`python -m swu_checkin.check_in` 保留兼容入口并接受同一组 CLI 参数。
@@ -31,11 +36,12 @@ swu-checkin status --file /absolute/path/status.json
 - `run --json`、`probe --json`：同一 JSON 模式的子命令写法
 - 顶层 `--probe`：旧式只读入口，例如 `swu-checkin --probe --json`
 - `status --file PATH`：指定状态文件；优先于 `SWUDK_STATUS_FILE`，最后回退 `/var/lib/swu-checkin/status.json`
+- `import-token --stdin`：从标准输入读取预置 `fighter-auth-token`（未指定时通过无回显 `getpass` 提示读取）；刻意不提供 `--token` 命令行参数，避免令牌进入进程列表或 shell 历史
 - `-h` / `--help`：显示顶层或对应子命令的帮助
 
-`setup`、`doctor`、`status` 不支持 `--json` 或旧式 `--probe`。`run` 与顶层 `--probe` 冲突。无子命令时 `SWUDK_PROBE_ONLY=1` 会选择 probe；显式 `run` 遇到该开关会拒绝执行并退出 `2`，不会悄悄改成 probe。
+`setup`、`doctor`、`status`、`import-token`、`clear-token` 不支持 `--json` 或旧式 `--probe`。`run` 与顶层 `--probe` 冲突。无子命令时 `SWUDK_PROBE_ONLY=1` 会选择 probe；显式 `run` 遇到该开关会拒绝执行并退出 `2`，不会悄悄改成 probe。
 
-`setup` 总是重新交互输入，不采用已设置的账号密码环境变量。`doctor`、`probe`、`run` 缺失哪项凭据就询问哪项；密码使用无回显输入。无人值守调用必须事先提供凭据，`--json` 不是非交互开关。
+`setup` 总是重新交互输入账号密码，不采用已设置的账号、密码或 `SWUDK_AUTH_TOKEN` 环境变量。`doctor`、`probe`、`run` 均支持可选 `SWUDK_AUTH_TOKEN`，但仍强制要求 `SWUDK_USERNAME`；未提供 `SWUDK_AUTH_TOKEN` 时缺失哪项凭据就询问哪项，密码使用无回显输入。已设置 `SWUDK_AUTH_TOKEN` 且未设置 `SWUDK_PASSWORD`（纯令牌模式）时，令牌失效直接 fail-closed 失败，不会弹出 `getpass` 询问密码。`import-token` 和 `clear-token` 同样依赖 `SWUDK_USERNAME`（交互模式下未设置时会提示输入；`import-token --stdin` 要求先设置 `SWUDK_USERNAME` 环境变量，避免管道输入被误读为账号）。无人值守调用必须事先提供凭据，`--json` 不是非交互开关。
 
 ## JSON 模式
 
@@ -87,15 +93,19 @@ GitHub Actions 当前实现还同时要求执行 step 的 `outcome=success`、CL
 | 5 | `on_leave` | 请假期间无需签到 | 0 | 0 |
 | 6 | `probe_pending` | 检测到待签到任务（未提交） | 不产生 | 0 |
 
-正式业务结果只把 1、2、5 视为正常终态；probe 把 0、2、5、6 视为正常只读结果。账号凭据拒绝和验证码最终失败映射为 3；认证网络、登录页面/认证流程变化、ticket/token 校验等失败映射为 4，不能把所有认证问题都解释为密码错误。
+正式业务结果只把 1、2、5 视为正常终态；probe 把 0、2、5、6 视为正常只读结果。账号凭据拒绝和验证码最终失败映射为 3；认证网络、登录页面/认证流程变化、ticket/token 校验、非法格式预置令牌、令牌账号不匹配，以及纯令牌模式下令牌过期（HTTP 401/403）映射为 4，不能把所有认证问题都解释为密码错误。
 
-`setup` 成功验证退出 `0`，验证失败退出 `1`；`doctor` 的 7 项检查全部通过才退出 `0`。`status` 即使没有文件或读到的业务结果未成功也退出 `0`；文件损坏或不可读退出 `1`。`status` 的进程退出码只反映本地读取，不表示实时签到结果。
+`setup` 成功验证退出 `0`，验证失败退出 `1`；`doctor` 的 7 项检查全部通过才退出 `0`。`import-token` 在线核对学号并原子写入 `TokenStore` 成功后退出 `0`，格式非法、学号不匹配或校验/存储失败退出 `1`；`clear-token` 删除对应账号缓存后退出 `0`，存储错误退出 `1`。`status` 即使没有文件或读到的业务结果未成功也退出 `0`；文件损坏或不可读退出 `1`。`status` 的进程退出码只反映本地读取，不表示实时签到结果。
 
 ## 执行、重试和诊断
 
+认证来源优先级依次为：`SWUDK_AUTH_TOKEN` → 本地 `TokenStore`（`auth-token-cache`；`doctor` 不读写 `TokenStore`）→ 账号密码 OAuth 登录（`SWUDK_PASSWORD`）。无论采用哪种认证来源，`SWUDK_USERNAME` 始终必填；客户端会请求 `GET /gateway/fighter-middle/api/auth/user` 强制校验 `student_id == SWUDK_USERNAME`，账号不匹配立即 fail-closed，绝不静默回退。
+
+通过环境变量传入的 `SWUDK_AUTH_TOKEN` **不会**写入本地 `TokenStore`。格式非法（空值、空白字符、控制字符、非 ASCII 或超过 512 字符）会在发出任何 HTTP 请求前 fail-closed 拒绝。若 `SWUDK_AUTH_TOKEN` 已过期（HTTP 401/403）：同时配置 `SWUDK_PASSWORD` 时会输出 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至本地缓存/账号密码认证；未配置 `SWUDK_PASSWORD`（纯令牌模式）时直接返回 `4`（`data_error`，不重试），不触发 `getpass`。
+
 正式流程先验证 token 的账号绑定，然后检查请假与今日任务。请假中、无任务、已签到会提前返回；只有任务为待签到时才继续校验学生/宿舍并构造提交。`doctor` / `setup` 的逐项诊断会检查全部只读接口，不能用它们的结果断言当前存在待签到任务。
 
-外层业务重试仅用于无任务、被分类为认证网络错误的失败，以及提交前已识别的瞬时传输错误：timeout、connection error、HTTP 408/425/429/5xx。凭据拒绝、最终验证码失败、schema/JSON 错误、未知业务结构、非瞬时业务 HTTP 错误和不能恢复的会话失效不会盲目重试。默认最多 3 次，基础等待为 8 秒、16 秒。CLI 每次额外加入基础等待 0–25% 的随机抖动，因此默认实际等待分别为 8–10 秒、16–20 秒；probe 不运行该外层重试。直接调用 Python API 时默认不加抖动，除非调用方显式提供 `retry_jitter`。
+外层业务重试仅用于无任务、被分类为认证网络错误的失败，以及提交前已识别的瞬时传输错误：timeout、connection error、HTTP 408/425/429/5xx。凭据拒绝、最终验证码失败、非法预置令牌、令牌账号不匹配、纯令牌模式过期、schema/JSON 错误、未知业务结构、非瞬时业务 HTTP 错误和不能恢复的会话失效不会盲目重试。默认最多 3 次，基础等待为 8 秒、16 秒。CLI 每次额外加入基础等待 0–25% 的随机抖动，因此默认实际等待分别为 8–10 秒、16–20 秒；probe 不运行该外层重试。直接调用 Python API 时默认不加抖动，除非调用方显式提供 `retry_jitter`。
 
 验证码获取/OCR 与服务端明确拒绝验证码后的有限重试属于认证内部处理，不计为多个外层 `attempts`，也不表示重发签到表单。
 
@@ -107,8 +117,9 @@ GitHub Actions 当前实现还同时要求执行 step 的 `outcome=success`、CL
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `SWUDK_USERNAME` | 交互输入 | 校园网账号/学号；不适用于强制交互的 `setup` |
-| `SWUDK_PASSWORD` | 无回显交互输入 | 校园网密码；不适用于强制交互的 `setup` |
+| `SWUDK_USERNAME` | 交互输入 | 校园网账号/学号（使用 `SWUDK_AUTH_TOKEN`、`import-token` 或 `clear-token` 时仍必填）；不适用于强制交互的 `setup` |
+| `SWUDK_PASSWORD` | 无回显交互输入 | 校园网密码；不适用于强制交互的 `setup`；配置 `SWUDK_AUTH_TOKEN` 时可省略（建议同时保留以便令牌失效后自动回退） |
+| `SWUDK_AUTH_TOKEN` | 未设置 | 可选预置 `fighter-auth-token`，支持 `run`、`probe`、`doctor` 及默认入口（不适用于 `setup`）；优先于本地缓存与密码登录，仍校验 `student_id == SWUDK_USERNAME`，且不写入 `TokenStore` |
 | `SWUDK_MAX_ATTEMPTS` | `3` | 正式 CLI 最大外层业务尝试次数；非法或非正整数回退默认值 |
 | `SWUDK_RETRY_DELAY` | `8` | 首次外层重试的基础等待秒数，之后指数退避；CLI 每次另加基础等待 0–25% 的随机抖动；只接受正整数，否则回退默认值 |
 | `SWUDK_PROBE_ONLY` | 未设置 | 值恰为 `1` 时兼容入口只运行 probe，并阻止显式 CLI/桌面正式签到 |
@@ -132,7 +143,7 @@ Windows 桌面后端显式使用 `%LOCALAPPDATA%\SWUCheckin` 下的 DPAPI cache 
 - 其他 POSIX：系统临时目录下 `swu-checkin-<uid>.lock`
 - systemd：unit 显式设置 `/var/lib/swu-checkin/checkin.lock`
 
-正式 CLI 和桌面后端共同使用 `formal_execution` 的锁边界。CLI 在读取凭据前获取锁，保持到业务执行和状态记录结束；桌面锁保护正式业务执行与状态记录。不同锁路径或不同机器不互斥。`setup`、`doctor`、`status`、`probe` 不获取该正式锁，也不能把锁文件存在当成正在运行。
+正式 CLI 和桌面后端共同使用 `formal_execution` 的锁边界。CLI 在读取凭据前获取锁，保持到业务执行和状态记录结束；桌面锁保护正式业务执行与状态记录。不同锁路径或不同机器不互斥。`setup`、`doctor`、`status`、`probe`、`import-token`、`clear-token` 不获取该正式锁，也不写 `status.json` 或提交签到；不能把锁文件存在当成正在运行。
 
 普通 CLI 只在设置 `SWUDK_STATUS_FILE` 后记录正式结果。状态文件与 schema v1 CLI 结果不是同一种 JSON：它保存上海日期、最近最多 10 条正式调用的时间/状态/固定消息，以及这些记录中是否出现成功终态；不逐条记录内部业务重试，也不存账号或 token。写状态失败不会改变已得到的远端结果，CLI 会输出安全警告。读取状态不访问学校，也不判断所存日期是不是今天。
 
