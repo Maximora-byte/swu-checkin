@@ -8,7 +8,9 @@ fi
 
 python_bin=${SWUDK_TEST_PYTHON:?SWUDK_TEST_PYTHON is required}
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-state_root=$(mktemp -d /tmp/swu-checkin-state-test.XXXXXX)
+# DynamicUser isolates /tmp even when the transient unit does not request it.
+# Keep the fixture visible at the same path inside the service mount namespace.
+state_root=$(mktemp -d /run/swu-checkin-state-test.XXXXXX)
 trap 'rm -rf -- "$state_root"' EXIT
 
 chown swu-checkin:swu-checkin "$state_root"
@@ -31,27 +33,23 @@ chown swu-checkin:swu-checkin "$state_root/status.json"
 echo "status_mode=0640 owner=swu-checkin group=swu-checkin"
 
 # Match the notifier's dynamic identity and read-only view of producer state.
-# This temporary fixture lives under /tmp; disable PrivateTmp only for this check.
 systemd-run --unit=swu-state-group-read-test --wait --collect --pipe --quiet \
   --property=Type=oneshot \
   --property=DynamicUser=yes \
   --property=SupplementaryGroups=swu-checkin \
   --property=ProtectSystem=strict \
-  --property=PrivateTmp=false \
+  --property=PrivateTmp=true \
   --property=ReadOnlyPaths="$state_root" \
   --property=CapabilityBoundingSet= \
   /bin/sh -ec 'test -r "$1/status.json" && ! test -w "$1/status.json" && ! test -w "$1"' sh "$state_root"
 echo "notifier_group_read=ok producer_state_write=denied"
 
-if systemd-run --unit=swu-state-unrelated-read-test --wait --collect --pipe --quiet \
+systemd-run --unit=swu-state-unrelated-read-test --wait --collect --pipe --quiet \
   --property=Type=oneshot \
   --property=User=nobody \
   --property=Group=nogroup \
   --property=CapabilityBoundingSet= \
-  /usr/bin/test -r "$state_root/status.json"; then
-  echo "unrelated user unexpectedly read status.json" >&2
-  exit 1
-fi
+  /bin/sh -ec '! test -r "$1/status.json"' sh "$state_root"
 echo "unrelated_read=denied capabilities=empty"
 
 # RuntimeDirectory is private to the transient user and removed on unit completion.
