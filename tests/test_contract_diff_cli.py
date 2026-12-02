@@ -37,7 +37,21 @@ def test_identical_broken_clis_fail_without_printing_their_output(tmp_path):
     assert "sensitive-child-diagnostic" not in result.stdout + result.stderr
 
 
-def test_child_environment_uses_temporary_paths_and_strips_host_secrets(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "alias_tmpdir",
+    [
+        False,
+        pytest.param(True, marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX temporary directory alias")),
+    ],
+    ids=["direct", "symlink"],
+)
+def test_child_environment_uses_temporary_paths_and_strips_host_secrets(tmp_path, monkeypatch, alias_tmpdir):
+    if alias_tmpdir:
+        physical = tmp_path / "physical"
+        physical.mkdir()
+        alias = tmp_path / "alias"
+        alias.symlink_to(physical, target_is_directory=True)
+        monkeypatch.setenv("TMPDIR", str(alias))
     marker = tmp_path / "observed.json"
     fake = tmp_path / "capture.py"
     fake.write_text(
