@@ -1112,7 +1112,7 @@
     },
     {
       "path": "assets/licenses/NOTICE.txt",
-      "sha256": "de6d5e7d82d3ec236b781b4e9dcdf03b4a752544661d651334e1e9f7c906da02",
+      "sha256": "4f9928d1a54eb44e9ca5d06fa0f3a815d429a24b3c9397ebd98e40c48227a7e8",
       "component": "SWUCheckin Android notice",
       "version": "2.1.0",
       "source": "repository:packaging/android"
@@ -1137,7 +1137,7 @@
     },
     {
       "path": "assets/licenses/SWUCheckin-LICENSE.txt",
-      "sha256": "d224da08e70aca486397e23f6484e1a57eda50a2344d501eba39841102d321b1",
+      "sha256": "41f44022fcdc3ce473c4bd17a176a6dd75ae765db3747460e10d8ecfeae76b97",
       "component": "SWUCheckin",
       "version": "2.1.0",
       "source": "repository:LICENSE"

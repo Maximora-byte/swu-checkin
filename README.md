@@ -7,7 +7,7 @@
 西南大学钉钉查寝工具，提供 Python CLI、Windows 桌面版 / macOS 桌面预览版、Android 手动客户端、Windows 脚本计划任务、GitHub Actions 和受限 systemd timer 部署。各入口共用认证与签到业务核心。
 
 > [!IMPORTANT]
-> 这是由 [MatchAll](https://github.com/Maximora-byte) 独立维护的非官方社区项目，源自 [Sorynthia/swu-checkin](https://github.com/Sorynthia/swu-checkin)。本仓库保留原项目署名与 MIT 许可证，但路线、发布和支持均由当前仓库独立负责；它不代表西南大学、钉钉或原上游作者。
+> 这是由 [MatchAll](https://github.com/Maximora-byte) 独立维护的非官方社区项目，源自 [Sorynthia/swu-checkin](https://github.com/Sorynthia/swu-checkin)。MatchAll 自有源码采用非商业许可，上游代码保留 MIT 许可。路线、发布和支持均由当前仓库独立负责；它不代表西南大学、钉钉或原上游作者。
 
 ## 为什么维护这个版本
 
@@ -166,4 +166,4 @@ uv lock --check
 - 问题反馈：[GitHub Issues](https://github.com/Maximora-byte/swu-checkin/issues)
 - 原始项目：[Sorynthia/swu-checkin](https://github.com/Sorynthia/swu-checkin)
 
-报告问题前请阅读 [故障排查](docs/troubleshooting.md)，并只附脱敏结构信息。当前 fork 使用 MIT License；复制或修改时必须保留许可证文本与原作者署名。
+报告问题前请阅读 [故障排查](docs/troubleshooting.md)，并只附脱敏结构信息。MatchAll 自有源码采用 MatchAll 非商业源码共享许可 1.0，允许个人学习、修改和非商业分发，禁止用于收费代打卡、付费托管等商业服务。分发修改版须保留署名，并以相同许可授权所作修改。分发 APK 等非源码副本时，须同时向接收者免费提供该版本的完整对应源码。上游代码保留 MIT 许可，第三方组件沿用各自许可。完整条款与署名见 [LICENSE](LICENSE)。
