@@ -162,24 +162,36 @@ def validate_login_result_text(html: str) -> None:
         raise AuthError(AuthFailureReason.CAPTCHA_FAILED)
 
 
+MAX_CAPTCHA_BYTES = 1024 * 1024
+
+
+def _reject_captcha_redirect(response: requests.Response, **kwargs: object) -> None:
+    # Requests may buffer a redirect body to construct Response.next even when
+    # allow_redirects=False. Reject before it reaches that preparation step.
+    if response.is_redirect:
+        response.close()
+        raise OAuthDiscoveryError("验证码端点返回重定向", detail=OAuthDiscoveryDetail.CAPTCHA_UNAVAILABLE)
+
+
 def _fetch_captcha(session: requests.Session, captcha_url: str, timeout: int) -> bytes:
-    """Fetch the challenge on the login session without following redirects."""
-    response = session.get(captcha_url, timeout=timeout, allow_redirects=False)
-    try:
-        response.raise_for_status()
-    except requests.exceptions.HTTPError:
+    """Limit the decoded challenge before passing it to OCR or a manual provider."""
+    with session.get(
+        captcha_url,
+        timeout=timeout,
+        allow_redirects=False,
+        stream=True,
+        hooks={"response": _reject_captcha_redirect},
+    ) as response:
         if response.status_code in {408, 412, 425, 429} or 500 <= response.status_code <= 599:
-            raise
-        raise OAuthDiscoveryError(
-            "验证码端点未返回成功响应",
-            detail=OAuthDiscoveryDetail.CAPTCHA_UNAVAILABLE,
-        ) from None
-    if response.status_code != 200:
-        raise OAuthDiscoveryError(
-            "验证码端点未返回成功响应",
-            detail=OAuthDiscoveryDetail.CAPTCHA_UNAVAILABLE,
-        )
-    return response.content
+            response.raise_for_status()
+        if response.status_code != 200:
+            raise OAuthDiscoveryError("验证码端点未返回成功响应", detail=OAuthDiscoveryDetail.CAPTCHA_UNAVAILABLE)
+        image = bytearray()
+        for chunk in response.iter_content(chunk_size=16 * 1024):
+            if len(image) + len(chunk) > MAX_CAPTCHA_BYTES:
+                raise OAuthDiscoveryError("验证码图像过大", detail=OAuthDiscoveryDetail.CAPTCHA_UNAVAILABLE)
+            image.extend(chunk)
+        return bytes(image)
 
 
 def _provide_captcha(

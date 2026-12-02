@@ -16,15 +16,17 @@ def test_notifier_target_is_externalized_from_public_systemd_unit():
     assert not re.search(r"Environment=SWUDK_NOTIFY_TARGET=\d+", unit)
 
 
-def test_notifier_keeps_required_openclaw_access_narrow():
+def test_notifier_has_a_separate_user_and_private_writable_directory():
     unit = _read("deploy/systemd/swu-checkin-notify.service")
 
-    assert "User=root" in unit
-    assert "Group=swu-checkin" in unit
-    assert "ProtectHome=read-only" in unit
-    assert "ReadWritePaths=/var/lib/swu-checkin /root/.openclaw/state" in unit
-    assert "CacheDirectory=swu-checkin" in unit
-    assert "StateDirectory=" not in unit
+    assert "DynamicUser=yes" in unit
+    assert "User=swu-checkin-notify" in unit
+    assert "SupplementaryGroups=swu-checkin" in unit
+    assert "ProtectHome=true" in unit
+    assert "ProtectSystem=strict" in unit
+    assert "ReadWritePaths=" not in unit
+    assert "StateDirectory=swu-checkin-notify" in unit
+    assert "StateDirectoryMode=0700" in unit
     assert "CapabilityBoundingSet=" in unit
     assert "CAP_DAC_OVERRIDE" not in unit
     assert "CAP_DAC_READ_SEARCH" not in unit

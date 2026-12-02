@@ -128,7 +128,9 @@ def test_build_dormitory_queries_normalizes_numerals_and_campus():
 
 def test_nominatim_single_in_bounds_match_converts_to_gcj02():
     session = Mock()
-    session.get.return_value = _json_response([{"lat": "29.8210", "lon": "106.4250", "name": "橘园一舍"}])
+    session.get.return_value = _json_response(
+        [{"lat": "29.8210", "lon": "106.4250", "category": "building", "name": "橘园一舍"}]
+    )
 
     coords = resolve_dormitory_coordinates("西南大学橘园1舍", timeout=7, session=session, amap_api_key="")
 
@@ -144,8 +146,8 @@ def test_nominatim_disambiguates_multiple_results_by_exact_dorm_token():
     session = Mock()
     session.get.return_value = _json_response(
         [
-            {"lat": "29.8200", "lon": "106.4200", "name": "橘园二舍"},
-            {"lat": "29.8215", "lon": "106.4255", "name": "橘园一舍"},
+            {"lat": "29.8200", "lon": "106.4200", "category": "building", "name": "橘园二舍"},
+            {"lat": "29.8215", "lon": "106.4255", "category": "building", "name": "橘园一舍"},
         ]
     )
 
@@ -158,9 +160,9 @@ def test_nominatim_rejects_ambiguous_distant_matches_and_out_of_bounds():
     session = Mock()
     session.get.return_value = _json_response(
         [
-            {"lat": "29.8200", "lon": "106.4200", "name": "橘园"},
-            {"lat": "29.8300", "lon": "106.4300", "name": "橘园"},
-            {"lat": "30.5000", "lon": "106.4250", "name": "橘园一舍"},
+            {"lat": "29.8200", "lon": "106.4200", "category": "building", "name": "橘园"},
+            {"lat": "29.8300", "lon": "106.4300", "category": "building", "name": "橘园"},
+            {"lat": "30.5000", "lon": "106.4250", "category": "building", "name": "橘园一舍"},
         ]
     )
 
@@ -179,7 +181,19 @@ def test_nominatim_rejects_redirects():
 def test_amap_provider_used_when_key_configured_and_falls_back_on_error(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SWUDK_AMAP_KEY", "secret-amap-key")
     session = Mock()
-    session.get.return_value = _json_response({"status": "1", "geocodes": [{"location": "106.4280,29.8240"}]})
+    session.get.return_value = _json_response(
+        {
+            "status": "1",
+            "geocodes": [
+                {
+                    "location": "106.4280,29.8240",
+                    "level": "兴趣点",
+                    "district": "北碚区",
+                    "formatted_address": "重庆市北碚区西南大学橘园一舍",
+                }
+            ],
+        }
+    )
 
     coords = resolve_dormitory_coordinates("西南大学橘园1舍", session=session)
 
@@ -191,7 +205,7 @@ def test_amap_provider_used_when_key_configured_and_falls_back_on_error(monkeypa
     session.reset_mock()
     session.get.side_effect = [
         requests.Timeout("amap timeout"),
-        _json_response([{"lat": "29.8210", "lon": "106.4250", "name": "橘园一舍"}]),
+        _json_response([{"lat": "29.8210", "lon": "106.4250", "category": "building", "name": "橘园一舍"}]),
     ]
     fallback_coords = resolve_dormitory_coordinates("西南大学橘园1舍", session=session)
     assert fallback_coords == wgs84_to_gcj02(29.8210, 106.4250)
@@ -210,3 +224,93 @@ def test_geocoding_exceptions_never_leak_building_or_key(monkeypatch: pytest.Mon
     msg = str(caught.value)
     assert secret_building not in msg
     assert secret_key not in msg
+
+
+@pytest.mark.parametrize(
+    ("name", "category", "display"),
+    [
+        ("橘园十一舍", "building", ""),
+        ("橘园一舍便利店", "building", ""),
+        ("西南大学", "amenity", "西南大学, 橘园一舍"),
+        ("橘园一舍", "boundary", ""),
+        ("橘园一舍", "", ""),
+        ("橘园一舍", "building", "橘园一舍, 荣昌校区"),
+    ],
+)
+def test_nominatim_rejects_single_unverified_building(name, category, display):
+    session = Mock()
+    session.get.return_value = _json_response(
+        [{"lat": "29.821", "lon": "106.425", "name": name, "category": category, "display_name": display}]
+    )
+    with pytest.raises(DormitorySchemaError):
+        resolve_dormitory_coordinates("西南大学北碚校区橘园1舍", session=session, amap_api_key="")
+
+
+@pytest.mark.parametrize(
+    ("label", "level", "district"),
+    [
+        ("重庆市北碚区西南大学橘园二舍", "兴趣点", "北碚区"),
+        ("重庆市北碚区西南大学橘园一舍", "道路", "北碚区"),
+        ("重庆市北碚区西南大学橘园一舍", "兴趣点", "荣昌区"),
+        ("重庆市北碚区西南大学橘园一舍北门", "兴趣点", "北碚区"),
+    ],
+)
+def test_amap_rejects_wrong_identity_or_granularity(label, level, district):
+    session = Mock()
+    session.get.return_value = _json_response(
+        {
+            "status": "1",
+            "geocodes": [
+                {"location": "106.425,29.821", "formatted_address": label, "level": level, "district": district},
+            ],
+        }
+    )
+    with pytest.raises(DormitorySchemaError):
+        resolve_dormitory_coordinates("西南大学橘园1舍", session=session, amap_api_key="test")
+
+
+def test_conflicting_exact_buildings_rejected_even_if_nearby():
+    session = Mock()
+    session.get.return_value = _json_response(
+        [{"lat": lat, "lon": "106.425", "name": "竹园一舍", "category": "building"} for lat in ("29.821", "29.8211")]
+    )
+    with pytest.raises(DormitorySchemaError):
+        resolve_dormitory_coordinates("西南大学竹园1舍", session=session, amap_api_key="")
+
+
+def test_unsupported_school_address_does_not_query_maps():
+    session = Mock()
+    with pytest.raises(DormitorySchemaError):
+        resolve_dormitory_coordinates("西南大学橘园1舍附近", session=session, amap_api_key="test")
+    session.get.assert_not_called()
+
+
+def test_amap_selects_rongchang_building_after_a_coarse_result():
+    session = Mock()
+    school = {
+        "location": "105.59,29.40",
+        "formatted_address": "重庆市荣昌区西南大学（荣昌校区）竹园一舍",
+        "level": "兴趣点",
+        "district": "荣昌区",
+    }
+    session.get.return_value = _json_response(
+        {"status": "1", "geocodes": [dict(school, level="区县", location="105.60,29.41"), school]}
+    )
+    assert resolve_dormitory_coordinates(
+        "西南大学(荣昌校区)竹园1舍", session=session, amap_api_key="test"
+    ) == Coordinates(latitude=29.40, longitude=105.59)
+
+
+def test_amap_rejects_conflicting_exact_buildings():
+    session = Mock()
+    session.get.return_value = _json_response(
+        {
+            "status": "1",
+            "geocodes": [
+                {"location": location, "formatted_address": "西南大学橘园一舍", "level": "兴趣点", "district": "北碚区"}
+                for location in ("106.425,29.821", "106.426,29.822")
+            ],
+        }
+    )
+    with pytest.raises(DormitorySchemaError):
+        resolve_dormitory_coordinates("西南大学橘园1舍", session=session, amap_api_key="test")

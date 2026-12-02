@@ -13,7 +13,8 @@ import requests
 
 from swu_checkin import get_info
 from swu_checkin.auth import AuthError, AuthFailureReason
-from swu_checkin.oauth_flow import OAuthFlow
+from swu_checkin.login import MAX_CAPTCHA_BYTES, _fetch_captcha, _reject_captcha_redirect
+from swu_checkin.oauth_flow import OAuthDiscoveryError, OAuthFlow
 from swu_checkin.service import CheckinService
 
 CAPTCHA_URL = "https://idm.swu.edu.cn/am/validate.code"
@@ -25,6 +26,7 @@ def _response(url: str, content: bytes = b"", status: int = 200) -> requests.Res
     response = requests.Response()
     response.url = url
     response.status_code = status
+    response._content_consumed = True
     response._content = content
     response.encoding = "utf-8"
     return response
@@ -92,6 +94,7 @@ from unittest.mock import Mock
 import requests
 def response(url, content=b"", status=200):
     result = requests.Response()
+    result._content_consumed = True
     result.url, result._content, result.status_code = url, content, status
     return result
 from swu_checkin.oauth_flow import OAuthFlow
@@ -150,7 +153,9 @@ def test_provider_uses_current_challenge_and_same_login_session(login):
     assert post.kwargs["allow_redirects"] is False
     assert post.kwargs["data"]["validateCode"] == "Ab12"
     assert post.kwargs["data"]["serverNonce"] == "synthetic-nonce"
-    assert session.get.call_args_list[0] == call(CAPTCHA_URL, timeout=7, allow_redirects=False)
+    assert session.get.call_args_list[0] == call(
+        CAPTCHA_URL, timeout=7, allow_redirects=False, stream=True, hooks={"response": _reject_captcha_redirect}
+    )
     callback = session.get.call_args_list[1].args[0]
     assert "state=synthetic-state-0123456789" in callback
     assert len(challenges) == 1
@@ -289,7 +294,9 @@ def test_challenge_timeout_never_calls_provider_or_submits_form(login):
     with pytest.raises(AuthError) as caught:
         get_info.authenticate_token("synthetic-user", "synthetic-password", 7, captcha_provider=provider)
     assert caught.value.reason is AuthFailureReason.NETWORK_ERROR
-    session.get.assert_called_once_with(CAPTCHA_URL, timeout=7, allow_redirects=False)
+    session.get.assert_called_once_with(
+        CAPTCHA_URL, timeout=7, allow_redirects=False, stream=True, hooks={"response": _reject_captcha_redirect}
+    )
     assert discovery.call_count == 1
     provider.assert_not_called()
     session.post.assert_not_called()
@@ -312,7 +319,9 @@ def test_non_200_challenge_never_reaches_provider(login, status):
         else AuthFailureReason.OAUTH_FLOW_CHANGED
     )
     assert caught.value.reason is expected
-    session.get.assert_called_once_with(CAPTCHA_URL, timeout=7, allow_redirects=False)
+    session.get.assert_called_once_with(
+        CAPTCHA_URL, timeout=7, allow_redirects=False, stream=True, hooks={"response": _reject_captcha_redirect}
+    )
     provider.assert_not_called()
     session.post.assert_not_called()
 
@@ -351,3 +360,28 @@ def test_empty_challenge_stops_before_provider_or_login(login):
     assert caught.value.reason is AuthFailureReason.CAPTCHA_FAILED
     provider.assert_not_called()
     session.post.assert_not_called()
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_captcha_stream_enforces_decoded_limit_and_closes(extra):
+    response = _response(CAPTCHA_URL)
+    response.headers["Content-Length"] = "16"
+    response.iter_content = Mock(return_value=iter([b"x" * (MAX_CAPTCHA_BYTES - 1), b"x" * (1 + extra)]))
+    response.close = Mock()
+    session = Mock()
+    session.get.return_value = response
+    if extra:
+        with pytest.raises(OAuthDiscoveryError):
+            _fetch_captcha(session, CAPTCHA_URL, 7)
+    else:
+        assert len(_fetch_captcha(session, CAPTCHA_URL, 7)) == MAX_CAPTCHA_BYTES
+    response.close.assert_called_once()
+
+
+def test_redirect_closed_before_requests_prepares_next_request():
+    response = _response(CAPTCHA_URL, status=302)
+    response.headers["Location"] = "/redirect"
+    response.close = Mock()
+    with pytest.raises(OAuthDiscoveryError):
+        _reject_captcha_redirect(response)
+    response.close.assert_called_once()

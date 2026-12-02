@@ -182,6 +182,20 @@ def test_release_workflow_requires_same_source_and_all_native_gates_before_stagi
     assert 'test -s "docs/releases/v${project_version}.md"' in workflow
 
 
+@pytest.mark.parametrize(("name", "next_name"), [("changes", "preview-quality"), ("preview-quality", "linux-quality")])
+def test_preview_gate_runs_policy_from_event_base(name, next_name):
+    job = _workflow_job(CI_WORKFLOW.read_text(encoding="utf-8"), name, next_name)
+    setup, policy_steps = job.split('run: git worktree add --detach "$RUNNER_TEMP/ci-policy" "$POLICY_SHA"', 1)
+    assert "POLICY_SHA: ${{ github.event.pull_request.base.sha || github.sha }}" in setup
+    assert "fetch-depth: 0" in setup
+    assert "persist-credentials: false" in setup
+    expected_script = "scripts/ci_preview_scope.py" if name == "changes" else "scripts/verify_preview_pixels.py"
+    assert f"run: python {expected_script}" in policy_steps
+    for step in policy_steps.split("\n      - ")[1:]:
+        assert "working-directory: ${{ runner.temp }}/ci-policy" in step
+        assert "run: python " in step
+
+
 def test_required_quality_context_still_aggregates_all_jobs():
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 

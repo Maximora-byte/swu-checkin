@@ -3,6 +3,7 @@
 import configparser
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -54,11 +55,16 @@ def test_service_completion_cleans_detached_term_resistant_tree(tmp_path, mode):
         f" if {mode!r} == 'term_leader': signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
         "while True: time.sleep(.01)\n"
     )
+    # ProtectHome hides developer checkouts; copy only the pure-Python fixture imports.
+    package = tmp_path / "swu_checkin"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    for filename in ("notify.py", "status.py", "storage.py", "telegram_notify.py", "time_utils.py"):
+        shutil.copyfile(UNIT.parents[2] / "src" / "swu_checkin" / filename, package / filename)
     driver = tmp_path / "driver.py"
     driver.write_text(
         "import ctypes, os, subprocess, sys\nfrom pathlib import Path\n"
         "assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0\n"
-        f"sys.path.insert(0, {str(UNIT.parents[2] / 'src')!r})\n"
         "from swu_checkin import notify\n"
         f"root = Path({str(tmp_path)!r})\n"
         "os.environ['SWUDK_NOTIFY_TARGET'] = 'synthetic-never-routed'\n"
@@ -66,21 +72,21 @@ def test_service_completion_cleans_detached_term_resistant_tree(tmp_path, mode):
         "notify.SEND_TIMEOUT = .5\nnotify.TERMINATE_GRACE = .05\n"
         "spawn = subprocess.Popen\nlaunches = []\n"
         "def fake(command, **kwargs):\n"
-        f" assert ('--dry-run' in command) == {mode == 'dryrun'!r}\n"
+        " assert command[-1] == 'swu_checkin.telegram_notify'\n"
         " launches.append(1)\n"
         f" return spawn([sys.executable, {str(script)!r}, '0'], **kwargs)\n"
         "notify.subprocess.Popen = fake\n"
-        "write = Path.write_text\n"
+        "write = notify._write_marker\n"
         "def safe_write(path, *args, **kwargs):\n"
         f" if {mode!r} == 'marker_error' and path.name.startswith('notified-'): raise OSError('synthetic')\n"
         " return write(path, *args, **kwargs)\n"
-        "Path.write_text = safe_write\n"
+        "notify._write_marker = safe_write\n"
         "first = notify.main()\nsecond = notify.main()\n"
-        "assert launches == [1], 'uncertain send must not replay'\n"
+        f"assert len(launches) == {2 if mode == 'dryrun' else 1}, 'uncertain send must not replay'\n"
         f"expected = {1 if mode in ('nested_timeout', 'term_leader', 'marker_error') else 0}\n"
         "assert first == second == expected\n"
-        "assert len(list(root.glob('notify-attempt-*'))) == 1\n"
-        "assert bool(list(root.glob('notified-*'))) == (expected == 0)\n"
+        f"assert len(list((root / 'private').glob('notify-attempt-*'))) == {0 if mode == 'dryrun' else 1}\n"
+        f"assert bool(list((root / 'private').glob('notified-*'))) == (expected == 0 and {mode != 'dryrun'!r})\n"
         "(root / 'application-returned').write_text(str(first))\n"
     )
     properties = {
@@ -110,14 +116,15 @@ def test_service_completion_cleans_detached_term_resistant_tree(tmp_path, mode):
     properties.update(
         {
             "PrivateNetwork": "yes",
+            "BindPaths": str(tmp_path),
             "ReadWritePaths": str(tmp_path),
-            "Environment": f"HOME={tmp_path} XDG_CONFIG_HOME={tmp_path} SWUDK_STATE_DIR={tmp_path}",
+            "Environment": f"HOME={tmp_path} XDG_CONFIG_HOME={tmp_path} SWUDK_STATE_DIR={tmp_path}/shared SWUDK_NOTIFY_STATE_DIR={tmp_path}/private SWUDK_TELEGRAM_BOT_TOKEN=12345:synthetic",
         }
     )
     command = ["systemd-run", "--quiet", "--wait", f"--unit={name}"]
     for key, value in properties.items():
         command += ["--property", f"{key}={value}"]
-    command += [sys.executable, str(driver)]
+    command += [str(Path(sys.executable).resolve()), str(driver)]
     runner = None
     owned = {}
     cgroup = None

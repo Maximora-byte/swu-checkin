@@ -113,7 +113,7 @@ uv export --locked --no-dev --no-emit-project --format requirements-txt \
 
 ## 4. 普通 CI 的门禁
 
-[`ci.yml`](../.github/workflows/ci.yml) 在所有 PR 和 `main` push 触发，没有 Markdown 路径排除规则。`changes` 使用 [`ci_preview_scope.py`](../scripts/ci_preview_scope.py) 选择检查范围：仅作者身份精确匹配可信 ImgBot、且只原地修改五个白名单预览 PNG 时走图片门禁；新增、删除、重命名、混入其他文件或其他作者均走完整检查。默认权限为 `contents: read`；Linux job 另有 Codecov OIDC 所需 `id-token: write`，不需要学校账号 Secrets。
+[`ci.yml`](../.github/workflows/ci.yml) 在所有 PR 和 `main` push 触发，没有 Markdown 路径排除规则。`changes` 使用 [`ci_preview_scope.py`](../scripts/ci_preview_scope.py) 选择检查范围：仅作者身份精确匹配可信 ImgBot、且只原地修改五个白名单预览 PNG 时走图片门禁；新增、删除、重命名、混入其他文件或其他作者均走完整检查。PR 的选择器、像素验证器及其测试从事件记录的基线提交运行，待审提交仅提供待比较的 Git 对象。修改 CI 脚本、工作流或测试均走完整检查。工作流定义自身的变更仍需由 GitHub 规则集要求独立审核或使用受保护的必需工作流。默认权限为 `contents: read`；Linux job 另有 Codecov OIDC 所需 `id-token: write`，不需要学校账号 Secrets。
 
 | job | 执行内容 |
 | --- | --- |
