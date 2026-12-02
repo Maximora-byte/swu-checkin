@@ -1,6 +1,9 @@
 //! Shared check-in contracts and application logic.
 
+pub mod api_models;
+pub mod coordinate_history;
 pub mod des;
+pub mod geocoding;
 pub mod models;
 pub mod status;
 pub mod time_utils;
