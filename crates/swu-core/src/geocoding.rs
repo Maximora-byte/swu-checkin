@@ -1,4 +1,4 @@
-//! Offline interpretation of campus map search results.
+//! Campus map result parsing and bounded read-only provider transport.
 
 use std::f64::consts::PI;
 use std::sync::LazyLock;
@@ -285,4 +285,192 @@ pub fn select_nominatim_candidate(building: &str, payload: &Value) -> Option<Coo
     campus
         .contains(converted.latitude, converted.longitude)
         .then_some(converted)
+}
+
+const MAX_MAP_REQUEST_BYTES: usize = 8192;
+const MAX_MAP_RESPONSE_BYTES: usize = 256 * 1024;
+
+pub enum MapProvider {
+    Amap,
+    Nominatim,
+}
+
+#[derive(Debug)]
+pub struct MapTransportError;
+
+impl std::fmt::Display for MapTransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("地图请求失败")
+    }
+}
+
+impl std::error::Error for MapTransportError {}
+
+/// Fetch a bounded JSON document from a public map provider.
+pub fn fetch_map_json(
+    provider: MapProvider,
+    parameters: &[(&str, &str)],
+    timeout: std::time::Duration,
+) -> Result<Value, MapTransportError> {
+    let endpoint = match provider {
+        MapProvider::Amap => "https://restapi.amap.com/v3/geocode/geo",
+        MapProvider::Nominatim => "https://nominatim.openstreetmap.org/search",
+    };
+    fetch_map_json_at(endpoint, parameters, timeout)
+}
+
+fn fetch_map_json_at(
+    endpoint: &str,
+    parameters: &[(&str, &str)],
+    timeout: std::time::Duration,
+) -> Result<Value, MapTransportError> {
+    use std::io::Read;
+
+    // Bound allocations before percent-encoding and check the encoded size separately.
+    let mut raw_size = endpoint.len();
+    for (name, value) in parameters {
+        raw_size = raw_size
+            .saturating_add(name.len())
+            .saturating_add(value.len())
+            .saturating_add(2);
+        if raw_size > MAX_MAP_REQUEST_BYTES {
+            return Err(MapTransportError);
+        }
+    }
+    if timeout.is_zero() {
+        return Err(MapTransportError);
+    }
+    let url = reqwest::Url::parse_with_params(endpoint, parameters.iter().copied())
+        .map_err(|_| MapTransportError)?;
+    if url.as_str().len() > MAX_MAP_REQUEST_BYTES {
+        return Err(MapTransportError);
+    }
+
+    let builder = reqwest::blocking::Client::builder()
+        .user_agent(concat!("swu-checkin/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout);
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    let client = builder.build().map_err(|_| MapTransportError)?;
+    let response = client.get(url).send().map_err(|_| MapTransportError)?;
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|n| n > MAX_MAP_RESPONSE_BYTES as u64)
+    {
+        return Err(MapTransportError);
+    }
+    let mut body = Vec::new();
+    response
+        .take(MAX_MAP_RESPONSE_BYTES as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(|_| MapTransportError)?;
+    if body.len() > MAX_MAP_RESPONSE_BYTES {
+        return Err(MapTransportError);
+    }
+    serde_json::from_slice(&body).map_err(|_| MapTransportError)
+}
+
+#[cfg(test)]
+mod map_transport_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    fn fixture(reply: Vec<u8>) -> (String, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/fixture", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = BufReader::new(&stream);
+            let mut lines = request.lines().map(Result::unwrap);
+            let first = lines.next().unwrap();
+            for line in lines {
+                if line.is_empty() {
+                    break;
+                }
+            }
+            // A client may close before reading an oversized response.
+            let _ = stream.write_all(&reply);
+            first
+        });
+        (url, server)
+    }
+
+    fn get(reply: Vec<u8>) -> Result<Value, MapTransportError> {
+        let (url, server) = fixture(reply);
+        let result = fetch_map_json_at(&url, &[("q", "fixture value")], Duration::from_secs(2));
+        assert_eq!(
+            server.join().unwrap(),
+            "GET /fixture?q=fixture+value HTTP/1.1"
+        );
+        result
+    }
+
+    #[test]
+    fn synthetic_provider_responses_match_offline_parsers() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../tests/contract/golden/geocoding_vectors.json"
+        ))
+        .unwrap();
+        for row in cases["providers"].as_array().unwrap() {
+            let mut reply = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+            reply.extend(serde_json::to_vec(&row["input"]).unwrap());
+            let payload = get(reply).unwrap();
+            assert_eq!(payload, row["input"]);
+            let building = row["building"].as_str().unwrap();
+            let result = match row["provider"].as_str().unwrap() {
+                "amap" => select_amap_candidate(building, &payload),
+                "nominatim" => select_nominatim_candidate(building, &payload),
+                _ => panic!("unknown fixture provider"),
+            };
+            assert_eq!(result.is_some(), !row["expected"].is_null());
+        }
+    }
+
+    #[test]
+    fn redirects_and_oversized_queries_never_reach_destination() {
+        let target = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        target.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/secret", target.local_addr().unwrap());
+        let redirect =
+            format!("HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\n\r\n");
+        assert!(get(redirect.into_bytes()).is_err());
+        assert!(
+            fetch_map_json_at(
+                &url,
+                &[("q", &"x".repeat(MAX_MAP_REQUEST_BYTES))],
+                Duration::from_secs(2)
+            )
+            .is_err()
+        );
+        assert_eq!(
+            target.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn oversized_and_malformed_responses_produce_fixed_errors() {
+        // No Content-Length: enforce the limit while reading the body.
+        let mut oversized = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n[]".to_vec();
+        oversized.extend(std::iter::repeat_n(b' ', MAX_MAP_RESPONSE_BYTES));
+        for reply in [
+            oversized,
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                MAX_MAP_RESPONSE_BYTES + 1
+            )
+            .into_bytes(),
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nprivate-body".to_vec(),
+            b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\nprivate-body".to_vec(),
+        ] {
+            let error = get(reply).unwrap_err();
+            assert_eq!(error.to_string(), "地图请求失败");
+            assert_eq!(format!("{error:?}"), "MapTransportError");
+        }
+    }
 }

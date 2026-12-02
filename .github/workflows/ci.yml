@@ -289,7 +289,9 @@ jobs:
       - name: Run workspace tests with the prepared Python interpreter
         env:
           SWU_TEST_PYTHON: ${{ github.workspace }}/.venv/${{ runner.os == 'Windows' && 'Scripts/python.exe' || 'bin/python' }}
-        run: cargo test --locked --workspace --all-targets
+        run: |
+          cargo test --locked --workspace --all-targets
+          cargo test --locked -p swu-core --features test-hooks --test readonly_client
       - name: Check licenses, bans, sources and desktop dependency boundaries
         if: runner.os == 'Linux'
         run: |
