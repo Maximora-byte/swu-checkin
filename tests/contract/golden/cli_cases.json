@@ -1,0 +1,88 @@
+[
+  {
+    "id": "lock_busy",
+    "argv": [
+      "run"
+    ],
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": "已有签到任务正在运行，本次跳过。\n"
+  },
+  {
+    "id": "relative_lock",
+    "argv": [
+      "run"
+    ],
+    "exit_code": 1,
+    "stdout": "",
+    "stderr": "无法安全获取签到运行锁，本次未执行。\n"
+  },
+  {
+    "id": "readonly_run",
+    "argv": [
+      "run"
+    ],
+    "env": {
+      "SWUDK_PROBE_ONLY": "1"
+    },
+    "exit_code": 2,
+    "stdout": "",
+    "stderr": "安全开关 SWUDK_PROBE_ONLY=1 已启用，拒绝执行正式签到。\n"
+  },
+  {
+    "id": "readonly_default",
+    "argv": [
+      "--json"
+    ],
+    "env": {
+      "SWUDK_PROBE_ONLY": "1"
+    },
+    "exit_code": 0,
+    "mode": "probe",
+    "status": "no_task"
+  },
+  {
+    "id": "run_probe_conflict",
+    "argv": [
+      "--probe",
+      "run"
+    ],
+    "exit_code": 2,
+    "stdout": "",
+    "stderr_contains": "run 不能与旧式 --probe 同时使用"
+  },
+  {
+    "id": "status_missing",
+    "argv": [
+      "status",
+      "--file",
+      "status.json"
+    ],
+    "exit_code": 0,
+    "stdout_contains": "尚无本地运行状态",
+    "stderr": ""
+  },
+  {
+    "id": "status_corrupt",
+    "argv": [
+      "status",
+      "--file",
+      "status.json"
+    ],
+    "exit_code": 1,
+    "stdout": "",
+    "stderr": "无法读取本地状态文件\n"
+  },
+  {
+    "id": "submit_timeout_confirmed",
+    "argv": [
+      "run",
+      "--json"
+    ],
+    "exit_code": 0,
+    "mode": "checkin",
+    "status": "success",
+    "max_submissions": 1,
+    "max_confirmation_reads": 4
+  }
+]

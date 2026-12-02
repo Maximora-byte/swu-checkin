@@ -1,0 +1,170 @@
+{
+  "today": "2001-02-03",
+  "statuses": [
+    {
+      "id": "today",
+      "input": {
+        "date": "2001-02-03",
+        "successful": true,
+        "attempts": [
+          {
+            "at": "2001-02-03T12:00:00+08:00",
+            "code": 1,
+            "message": "签到成功"
+          }
+        ]
+      },
+      "expected_message": "✅ SWU 宿舍签到成功\n日期：2001-02-03\n结果：签到成功\n今日执行：1 次"
+    },
+    {
+      "id": "expired",
+      "input": {
+        "date": "2001-02-02",
+        "successful": true,
+        "attempts": [
+          {
+            "at": "2001-02-03T12:00:00+08:00",
+            "code": 1,
+            "message": "签到成功"
+          }
+        ]
+      },
+      "expected_message": "❌ SWU 宿舍签到未完成\n日期：2001-02-03\n原因：今天没有产生有效的任务结果\n请尽快手动检查。"
+    },
+    {
+      "id": "malformed",
+      "input": {
+        "attempts": [
+          null
+        ]
+      },
+      "expected_message": "❌ SWU 宿舍签到未完成\n日期：2001-02-03\n原因：没有读取到今天的任务结果\n请尽快手动检查。"
+    },
+    {
+      "id": "empty",
+      "input": {
+        "date": "2001-02-03",
+        "successful": false,
+        "attempts": []
+      },
+      "expected_message": "❌ SWU 宿舍签到未完成\n日期：2001-02-03\n原因：今天没有产生有效的任务结果\n请尽快手动检查。"
+    }
+  ],
+  "schema_v1": [
+    {
+      "input": {
+        "schema_version": 1,
+        "mode": "checkin",
+        "status": "success",
+        "code": 1,
+        "message": "签到成功",
+        "attempts": 1,
+        "duration_ms": 0
+      },
+      "accepted": true
+    },
+    {
+      "input": {
+        "schema_version": true,
+        "mode": "checkin",
+        "status": "success",
+        "code": 1,
+        "message": "签到成功",
+        "attempts": 1,
+        "duration_ms": 0
+      },
+      "accepted": false
+    },
+    {
+      "input": {
+        "schema_version": 1,
+        "mode": "checkin",
+        "status": "success",
+        "code": 1,
+        "message": "签到成功",
+        "attempts": 1,
+        "duration_ms": -1
+      },
+      "accepted": false
+    },
+    {
+      "input": {
+        "schema_version": 1,
+        "mode": "checkin",
+        "status": "success",
+        "code": 1,
+        "message": "签到成功",
+        "attempts": 0,
+        "duration_ms": 0
+      },
+      "accepted": false
+    },
+    {
+      "input": {
+        "schema_version": 1,
+        "mode": "probe",
+        "status": "success",
+        "code": 1,
+        "message": "签到成功",
+        "attempts": 1,
+        "duration_ms": 0
+      },
+      "accepted": false
+    },
+    {
+      "input": {
+        "schema_version": 1,
+        "mode": "checkin",
+        "status": "success",
+        "code": 1,
+        "message": "签到成功",
+        "attempts": 1,
+        "duration_ms": 0,
+        "extra": "fixture"
+      },
+      "accepted": false
+    },
+    {
+      "input": {
+        "schema_version": 1,
+        "mode": "checkin",
+        "status": "success",
+        "code": 1,
+        "message": "unexpected",
+        "attempts": 1,
+        "duration_ms": 0
+      },
+      "accepted": false
+    }
+  ],
+  "markers": [
+    {
+      "legacy": "notified-2001-02-03",
+      "expected_private": {
+        ".legacy-guards-imported": "done\n",
+        "notify-attempt-2001-02-03": "delivery_unverified\n"
+      }
+    },
+    {
+      "legacy": "notify-attempt-2001-02-03",
+      "expected_private": {
+        ".legacy-guards-imported": "done\n",
+        "notify-attempt-2001-02-03": "delivery_unverified\n"
+      }
+    },
+    {
+      "legacy": "notified-2001-02-03-email",
+      "expected_private": {
+        ".legacy-guards-imported": "done\n",
+        "notify-attempt-2001-02-03-email": "delivery_unverified\n"
+      }
+    },
+    {
+      "legacy": "notify-attempt-2001-02-03-email",
+      "expected_private": {
+        ".legacy-guards-imported": "done\n",
+        "notify-attempt-2001-02-03-email": "delivery_unverified\n"
+      }
+    }
+  ]
+}

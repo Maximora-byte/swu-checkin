@@ -1,0 +1,91 @@
+{
+  "discovery": {
+    "responses": [
+      {
+        "request": "https://of.swu.edu.cn/cas/oauth/login/SWU_CAS2_FEDERAL?service=https%3A%2F%2Fof.swu.edu.cn%2Fgateway%2Ffighter-middle%2Fapi%2Fintegrate%2Fuaap%2Fcas%2Fresolve-cas-return%3Fnext%3Dhttps%3A%2F%2Fof.swu.edu.cn%2F",
+        "response_url": "https://of.swu.edu.cn/cas/oauth/login/SWU_CAS2_FEDERAL?service=https%3A%2F%2Fof.swu.edu.cn%2Fgateway%2Ffighter-middle%2Fapi%2Fintegrate%2Fuaap%2Fcas%2Fresolve-cas-return%3Fnext%3Dhttps%3A%2F%2Fof.swu.edu.cn%2F",
+        "status": 302,
+        "location": "https://uaaap.swu.edu.cn/cas/oauth2.0/authorize?response_type=code&client_id=cas6&redirect_uri=https%3A%2F%2Fof.swu.edu.cn%2Fcas%2Foauth%2Fcallback%2FSWU_CAS2_FEDERAL&state=0123456789abcdef0123456789abcdef&scope=simple",
+        "html": ""
+      },
+      {
+        "request": "https://uaaap.swu.edu.cn/cas/oauth2.0/authorize?response_type=code&client_id=cas6&redirect_uri=https%3A%2F%2Fof.swu.edu.cn%2Fcas%2Foauth%2Fcallback%2FSWU_CAS2_FEDERAL&state=0123456789abcdef0123456789abcdef&scope=simple",
+        "response_url": "https://uaaap.swu.edu.cn/cas/oauth2.0/authorize?response_type=code&client_id=cas6&redirect_uri=https%3A%2F%2Fof.swu.edu.cn%2Fcas%2Foauth%2Fcallback%2FSWU_CAS2_FEDERAL&state=0123456789abcdef0123456789abcdef&scope=simple",
+        "status": 302,
+        "location": "https://uaaap.swu.edu.cn/cas/login?service=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Foauth2.0%2FcallbackAuthorize&originalRequestUrl=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Foauth2.0%2Fauthorize%3Fresponse_type%3Dcode%26client_id%3Dcas6%26redirect_uri%3Dhttps%253A%252F%252Fof.swu.edu.cn%252Fcas%252Foauth%252Fcallback%252FSWU_CAS2_FEDERAL%26state%3D0123456789abcdef0123456789abcdef%26scope%3Dsimple",
+        "html": ""
+      },
+      {
+        "request": "https://uaaap.swu.edu.cn/cas/login?service=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Foauth2.0%2FcallbackAuthorize&originalRequestUrl=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Foauth2.0%2Fauthorize%3Fresponse_type%3Dcode%26client_id%3Dcas6%26redirect_uri%3Dhttps%253A%252F%252Fof.swu.edu.cn%252Fcas%252Foauth%252Fcallback%252FSWU_CAS2_FEDERAL%26state%3D0123456789abcdef0123456789abcdef%26scope%3Dsimple",
+        "response_url": "https://uaaap.swu.edu.cn/cas/login?service=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Foauth2.0%2FcallbackAuthorize&originalRequestUrl=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Foauth2.0%2Fauthorize%3Fresponse_type%3Dcode%26client_id%3Dcas6%26redirect_uri%3Dhttps%253A%252F%252Fof.swu.edu.cn%252Fcas%252Foauth%252Fcallback%252FSWU_CAS2_FEDERAL%26state%3D0123456789abcdef0123456789abcdef%26scope%3Dsimple",
+        "status": 200,
+        "location": null,
+        "html": "<script>window.location.href = url + 'federalEnable=true';</script>"
+      },
+      {
+        "request": "https://idm.swu.edu.cn/am/oauth2/authorize?service=initService&response_type=code&client_id=7c1zokoljl9bbiho6yuo&scope=uid+cn+userIdCode&redirect_uri=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Flogin%3Fservice%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Foauth2.0%252FcallbackAuthorize%26originalRequestUrl%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Foauth2.0%252Fauthorize%253Fresponse_type%253Dcode%2526client_id%253Dcas6%2526redirect_uri%253Dhttps%25253A%25252F%25252Fof.swu.edu.cn%25252Fcas%25252Foauth%25252Fcallback%25252FSWU_CAS2_FEDERAL%2526state%253D0123456789abcdef0123456789abcdef%2526scope%253Dsimple%26federalEnable%3Dtrue&decision=Allow",
+        "response_url": "https://idm.swu.edu.cn/am/oauth2/authorize?service=initService&response_type=code&client_id=7c1zokoljl9bbiho6yuo&scope=uid+cn+userIdCode&redirect_uri=https%3A%2F%2Fuaaap.swu.edu.cn%2Fcas%2Flogin%3Fservice%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Foauth2.0%252FcallbackAuthorize%26originalRequestUrl%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Foauth2.0%252Fauthorize%253Fresponse_type%253Dcode%2526client_id%253Dcas6%2526redirect_uri%253Dhttps%25253A%25252F%25252Fof.swu.edu.cn%25252Fcas%25252Foauth%25252Fcallback%25252FSWU_CAS2_FEDERAL%2526state%253D0123456789abcdef0123456789abcdef%2526scope%253Dsimple%26federalEnable%3Dtrue&decision=Allow",
+        "status": 302,
+        "location": "http://idm.swu.edu.cn/am/UI/Login?realm=%2F&service=initService&goto=http%3A%2F%2Fidm.swu.edu.cn%2Fam%2Foauth2%2Fauthorize%3Fservice%3DinitService%26response_type%3Dcode%26client_id%3D7c1zokoljl9bbiho6yuo%26scope%3Duid%2Bcn%2BuserIdCode%26redirect_uri%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Flogin%253Fservice%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252FcallbackAuthorize%2526originalRequestUrl%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252Fauthorize%25253Fresponse_type%25253Dcode%252526client_id%25253Dcas6%252526redirect_uri%25253Dhttps%2525253A%2525252F%2525252Fof.swu.edu.cn%2525252Fcas%2525252Foauth%2525252Fcallback%2525252FSWU_CAS2_FEDERAL%252526state%25253D0123456789abcdef0123456789abcdef%252526scope%25253Dsimple%2526federalEnable%253Dtrue%26decision%3DAllow",
+        "html": ""
+      },
+      {
+        "request": "https://idm.swu.edu.cn/am/UI/Login?realm=%2F&service=initService&goto=http%3A%2F%2Fidm.swu.edu.cn%2Fam%2Foauth2%2Fauthorize%3Fservice%3DinitService%26response_type%3Dcode%26client_id%3D7c1zokoljl9bbiho6yuo%26scope%3Duid%2Bcn%2BuserIdCode%26redirect_uri%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Flogin%253Fservice%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252FcallbackAuthorize%2526originalRequestUrl%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252Fauthorize%25253Fresponse_type%25253Dcode%252526client_id%25253Dcas6%252526redirect_uri%25253Dhttps%2525253A%2525252F%2525252Fof.swu.edu.cn%2525252Fcas%2525252Foauth%2525252Fcallback%2525252FSWU_CAS2_FEDERAL%252526state%25253D0123456789abcdef0123456789abcdef%252526scope%25253Dsimple%2526federalEnable%253Dtrue%26decision%3DAllow",
+        "response_url": "https://idm.swu.edu.cn/am/UI/Login?realm=%2F&service=initService&goto=http%3A%2F%2Fidm.swu.edu.cn%2Fam%2Foauth2%2Fauthorize%3Fservice%3DinitService%26response_type%3Dcode%26client_id%3D7c1zokoljl9bbiho6yuo%26scope%3Duid%2Bcn%2BuserIdCode%26redirect_uri%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Flogin%253Fservice%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252FcallbackAuthorize%2526originalRequestUrl%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252Fauthorize%25253Fresponse_type%25253Dcode%252526client_id%25253Dcas6%252526redirect_uri%25253Dhttps%2525253A%2525252F%2525252Fof.swu.edu.cn%2525252Fcas%2525252Foauth%2525252Fcallback%2525252FSWU_CAS2_FEDERAL%252526state%25253D0123456789abcdef0123456789abcdef%252526scope%25253Dsimple%2526federalEnable%253Dtrue%26decision%3DAllow",
+        "status": 200,
+        "location": null,
+        "html": "<form name=\"Login\" method=\"post\" action=\"/am/UI/Login\"><input type=\"hidden\" name=\"IDToken1\" value=\"\"><input type=\"hidden\" name=\"IDToken2\" value=\"\"><input type=\"hidden\" name=\"IDToken3\" value=\"\"><input type=\"hidden\" name=\"goto\" value=\"aHR0cDovL2lkbS5zd3UuZWR1LmNuL2FtL29hdXRoMi9hdXRob3JpemU/c2VydmljZT1pbml0U2VydmljZSZyZXNwb25zZV90eXBlPWNvZGUmY2xpZW50X2lkPTdjMXpva29samw5YmJpaG82eXVvJnNjb3BlPXVpZCtjbit1c2VySWRDb2RlJnJlZGlyZWN0X3VyaT1odHRwcyUzQSUyRiUyRnVhYWFwLnN3dS5lZHUuY24lMkZjYXMlMkZsb2dpbiUzRnNlcnZpY2UlM0RodHRwcyUyNTNBJTI1MkYlMjUyRnVhYWFwLnN3dS5lZHUuY24lMjUyRmNhcyUyNTJGb2F1dGgyLjAlMjUyRmNhbGxiYWNrQXV0aG9yaXplJTI2b3JpZ2luYWxSZXF1ZXN0VXJsJTNEaHR0cHMlMjUzQSUyNTJGJTI1MkZ1YWFhcC5zd3UuZWR1LmNuJTI1MkZjYXMlMjUyRm9hdXRoMi4wJTI1MkZhdXRob3JpemUlMjUzRnJlc3BvbnNlX3R5cGUlMjUzRGNvZGUlMjUyNmNsaWVudF9pZCUyNTNEY2FzNiUyNTI2cmVkaXJlY3RfdXJpJTI1M0RodHRwcyUyNTI1M0ElMjUyNTJGJTI1MjUyRm9mLnN3dS5lZHUuY24lMjUyNTJGY2FzJTI1MjUyRm9hdXRoJTI1MjUyRmNhbGxiYWNrJTI1MjUyRlNXVV9DQVMyX0ZFREVSQUwlMjUyNnN0YXRlJTI1M0QwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiUyNTI2c2NvcGUlMjUzRHNpbXBsZSUyNmZlZGVyYWxFbmFibGUlM0R0cnVlJmRlY2lzaW9uPUFsbG93\"><input type=\"hidden\" name=\"gotoOnFail\" value=\"\"><input type=\"hidden\" name=\"SunQueryParamsString\" value=\"cmVhbG09LyZzZXJ2aWNlPWluaXRTZXJ2aWNlJg==\"><input type=\"hidden\" name=\"encoded\" value=\"true\"><input type=\"hidden\" name=\"validateCode\" value=\"\"><input type=\"hidden\" name=\"gx_charset\" value=\"UTF-8\"><input type=\"hidden\" name=\"serverNonce\" value=\"nonce-value\"></form><input id=\"codeRandom\" value=\"random-value\"><img id=\"kaptchaImage\" src=\"/am/validate.code\">"
+      }
+    ],
+    "expected_login_page": "https://idm.swu.edu.cn/am/UI/Login?realm=%2F&service=initService&goto=http%3A%2F%2Fidm.swu.edu.cn%2Fam%2Foauth2%2Fauthorize%3Fservice%3DinitService%26response_type%3Dcode%26client_id%3D7c1zokoljl9bbiho6yuo%26scope%3Duid%2Bcn%2BuserIdCode%26redirect_uri%3Dhttps%253A%252F%252Fuaaap.swu.edu.cn%252Fcas%252Flogin%253Fservice%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252FcallbackAuthorize%2526originalRequestUrl%253Dhttps%25253A%25252F%25252Fuaaap.swu.edu.cn%25252Fcas%25252Foauth2.0%25252Fauthorize%25253Fresponse_type%25253Dcode%252526client_id%25253Dcas6%252526redirect_uri%25253Dhttps%2525253A%2525252F%2525252Fof.swu.edu.cn%2525252Fcas%2525252Foauth%2525252Fcallback%2525252FSWU_CAS2_FEDERAL%252526state%25253D0123456789abcdef0123456789abcdef%252526scope%25253Dsimple%2526federalEnable%253Dtrue%26decision%3DAllow",
+    "expected_form_action": "https://idm.swu.edu.cn/am/UI/Login"
+  },
+  "callbacks": [
+    {
+      "status": 412,
+      "url": "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=ST-fixture",
+      "accepted": true
+    },
+    {
+      "status": 412,
+      "url": "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=x&ticket=y",
+      "accepted": false
+    },
+    {
+      "status": 404,
+      "url": "https://of.swu.edu.cn/&ticket=ST-fixture",
+      "accepted": true
+    },
+    {
+      "status": 404,
+      "url": "https://untrusted.invalid/&ticket=ST-fixture",
+      "accepted": false
+    }
+  ],
+  "tickets": [
+    {
+      "url": "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=x&ticket=y",
+      "expected": null
+    },
+    {
+      "url": "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize:wrong",
+      "expected": null
+    },
+    {
+      "url": "https://untrusted.invalid/?ticket=x",
+      "expected": null
+    },
+    {
+      "url": "https://uaaap.swu.edu.cn:8443/cas/oauth2.0/callbackAuthorize?ticket=x",
+      "expected": null
+    },
+    {
+      "url": "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/resolve-cas-return?next=https://of.swu.edu.cn/#/casLogin?from=/appCenter&ticket=ST-fixture",
+      "expected": "ST-fixture"
+    }
+  ],
+  "identity": {
+    "html": "<input name=\"identityDefault\"><script>var defaultCodes = \"u:本科生;p:研究生\";</script>",
+    "expected": "p"
+  }
+}

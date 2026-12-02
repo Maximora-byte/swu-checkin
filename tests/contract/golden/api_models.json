@@ -1,0 +1,330 @@
+{
+  "student": [
+    {
+      "input": {
+        "data": {
+          "subject": {
+            "username": " synthetic-student "
+          }
+        }
+      },
+      "expected": {
+        "student_id": "synthetic-student"
+      }
+    }
+  ],
+  "dormitory": [
+    {
+      "id": "school",
+      "input": {
+        "data": {
+          "columnList": [
+            {
+              "prop": "qsqddd",
+              "value": "测试园12舍"
+            },
+            {
+              "prop": "qdbj",
+              "value": "TEST"
+            },
+            {
+              "prop": "qddz",
+              "latitude": 1.25,
+              "longitude": 2.5
+            }
+          ]
+        }
+      },
+      "expected": {
+        "latitude": 1.25,
+        "longitude": 2.5,
+        "building": "测试园12舍",
+        "room": "TEST"
+      },
+      "fallback": null
+    },
+    {
+      "id": "fallback",
+      "input": {
+        "data": {
+          "columnList": [
+            {
+              "prop": "qsqddd",
+              "value": "测试园12舍"
+            },
+            {
+              "prop": "qdbj",
+              "value": "TEST"
+            }
+          ]
+        }
+      },
+      "expected": null,
+      "fallback": {
+        "building": "测试园12舍",
+        "room": "TEST"
+      }
+    },
+    {
+      "id": "ambiguous",
+      "input": {
+        "data": {
+          "columnList": [
+            {
+              "prop": "qsqddd",
+              "value": "测试园12舍"
+            },
+            {
+              "prop": "qdbj",
+              "value": "TEST"
+            },
+            {
+              "prop": "qddz",
+              "latitude": 1.25,
+              "longitude": 2.5
+            },
+            {
+              "prop": "qddz",
+              "latitude": 1.25,
+              "longitude": 2.5
+            }
+          ]
+        }
+      },
+      "expected": null,
+      "fallback": null
+    }
+  ],
+  "transitions": [
+    {
+      "id": "empty",
+      "input": {
+        "data": {
+          "records": []
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "pending",
+      "input": {
+        "data": {
+          "records": [
+            {
+              "id": 1,
+              "formId": "sample",
+              "qdzt": "未签到"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "record_id": 1,
+        "form_id": "sample",
+        "checkin_status": "未签到"
+      },
+      "pending": {
+        "record_id": 1,
+        "form_id": "sample"
+      }
+    },
+    {
+      "id": "checked",
+      "input": {
+        "data": {
+          "records": [
+            {
+              "qdzt": "已签到"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "record_id": null,
+        "form_id": null,
+        "checkin_status": "已签到"
+      }
+    },
+    {
+      "id": "missing_id",
+      "input": {
+        "data": {
+          "records": [
+            {
+              "qdzt": "未签到",
+              "formId": "sample"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "record_id": null,
+        "form_id": "sample",
+        "checkin_status": "未签到"
+      },
+      "pending_error": "ApiSchemaError"
+    }
+  ],
+  "leave": [
+    {
+      "id": "pagination",
+      "pages": [
+        {
+          "data": {
+            "records": [
+              {
+                "lcztmc": "未同意"
+              }
+            ]
+          }
+        },
+        {
+          "data": {
+            "records": [
+              {
+                "lcztmc": "已同意",
+                "kssj": "2001-02-03 00:00",
+                "jssj": "2001-02-03 23:59"
+              }
+            ]
+          }
+        }
+      ],
+      "now": "2001-02-03T12:00:00+08:00",
+      "expected": "active_leave"
+    },
+    {
+      "id": "denied",
+      "pages": [
+        {
+          "data": {
+            "records": [
+              {
+                "lcztmc": "未同意"
+              }
+            ]
+          }
+        },
+        {
+          "data": {
+            "records": []
+          }
+        }
+      ],
+      "now": "2001-02-03T12:00:00+08:00",
+      "expected": "no_active_leave"
+    },
+    {
+      "id": "active",
+      "pages": [
+        {
+          "data": {
+            "records": [
+              {
+                "lcztmc": "已同意",
+                "kssj": "2001-02-03 00:00",
+                "jssj": "2001-02-03 23:59"
+              }
+            ]
+          }
+        }
+      ],
+      "now": "2001-02-03T12:00:00+08:00",
+      "expected": "active_leave"
+    },
+    {
+      "id": "malformed",
+      "pages": [
+        {
+          "data": {
+            "records": [
+              {
+                "lcztmc": "已同意"
+              }
+            ]
+          }
+        },
+        {
+          "data": {
+            "records": []
+          }
+        }
+      ],
+      "now": "2001-02-03T12:00:00+08:00",
+      "expected": "unknown"
+    }
+  ],
+  "submission": [
+    {
+      "input": {
+        "code": "0"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "00000"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "200"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "20000"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "ok"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "success"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "true"
+      },
+      "expected": true
+    },
+    {
+      "input": {
+        "code": "0",
+        "success": false
+      },
+      "expected": false
+    },
+    {
+      "input": {
+        "code": "unknown"
+      },
+      "expected": false
+    },
+    {
+      "input": {},
+      "expected": false
+    },
+    {
+      "input": [],
+      "expected": false
+    },
+    {
+      "input": {
+        "data": {
+          "ok": true
+        }
+      },
+      "expected": true
+    }
+  ]
+}

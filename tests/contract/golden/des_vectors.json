@@ -1,0 +1,156 @@
+[
+  {
+    "username": "",
+    "password": "",
+    "random": "fixture",
+    "expected_u": "",
+    "expected_p": ""
+  },
+  {
+    "username": "A",
+    "password": "b",
+    "random": "fixture",
+    "expected_u": "11604A81372682AC",
+    "expected_p": "0A3B0612B385C290"
+  },
+  {
+    "username": "AA",
+    "password": "bb",
+    "random": "fixture",
+    "expected_u": "B4F7D14544036B56",
+    "expected_p": "E9CF852909FEC463"
+  },
+  {
+    "username": "AAA",
+    "password": "bbb",
+    "random": "fixture",
+    "expected_u": "C083B4AF58EF8CF6",
+    "expected_p": "A206432E13A0A902"
+  },
+  {
+    "username": "AAAA",
+    "password": "bbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1D",
+    "expected_p": "085C59940AFCBE74"
+  },
+  {
+    "username": "AAAAA",
+    "password": "bbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1D11604A81372682AC",
+    "expected_p": "085C59940AFCBE740A3B0612B385C290"
+  },
+  {
+    "username": "AAAAAA",
+    "password": "bbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DB4F7D14544036B56",
+    "expected_p": "085C59940AFCBE74E9CF852909FEC463"
+  },
+  {
+    "username": "AAAAAAA",
+    "password": "bbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DC083B4AF58EF8CF6",
+    "expected_p": "085C59940AFCBE74A206432E13A0A902"
+  },
+  {
+    "username": "AAAAAAAA",
+    "password": "bbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1D",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74"
+  },
+  {
+    "username": "AAAAAAAAA",
+    "password": "bbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1D11604A81372682AC",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE740A3B0612B385C290"
+  },
+  {
+    "username": "AAAAAAAAAA",
+    "password": "bbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DB4F7D14544036B56",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74E9CF852909FEC463"
+  },
+  {
+    "username": "AAAAAAAAAAA",
+    "password": "bbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DC083B4AF58EF8CF6",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74A206432E13A0A902"
+  },
+  {
+    "username": "AAAAAAAAAAAA",
+    "password": "bbbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1D",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74085C59940AFCBE74"
+  },
+  {
+    "username": "AAAAAAAAAAAAA",
+    "password": "bbbbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1D11604A81372682AC",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74085C59940AFCBE740A3B0612B385C290"
+  },
+  {
+    "username": "AAAAAAAAAAAAAA",
+    "password": "bbbbbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1DB4F7D14544036B56",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74085C59940AFCBE74E9CF852909FEC463"
+  },
+  {
+    "username": "AAAAAAAAAAAAAAA",
+    "password": "bbbbbbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1DC083B4AF58EF8CF6",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74085C59940AFCBE74A206432E13A0A902"
+  },
+  {
+    "username": "AAAAAAAAAAAAAAAA",
+    "password": "bbbbbbbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1D",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74085C59940AFCBE74085C59940AFCBE74"
+  },
+  {
+    "username": "AAAAAAAAAAAAAAAAA",
+    "password": "bbbbbbbbbbbbbbbbb",
+    "random": "fixture",
+    "expected_u": "A0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1DA0E1F72CEB2AAD1D11604A81372682AC",
+    "expected_p": "085C59940AFCBE74085C59940AFCBE74085C59940AFCBE74085C59940AFCBE740A3B0612B385C290"
+  },
+  {
+    "username": "中文",
+    "password": "字😀段",
+    "random": "合成",
+    "expected_u": "483D939074EA5ACC",
+    "expected_p": "2AA20EEDF0F04876"
+  },
+  {
+    "username": "abc😀de",
+    "password": "😀😀😀",
+    "random": "key",
+    "expected_u": "1F480E34F26280ABB5C93620BA4E024A",
+    "expected_p": "C29FB2E54F5D6319"
+  },
+  {
+    "username": "abcd😀",
+    "password": "空密钥",
+    "random": "",
+    "expected_u": "0061006200630064F600000000000000",
+    "expected_p": "7A7A5BC694A50000"
+  },
+  {
+    "username": "abc😀",
+    "password": "",
+    "random": "",
+    "expected_u": "006100620063F600",
+    "expected_p": ""
+  }
+]
