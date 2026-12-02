@@ -1137,7 +1137,7 @@
     },
     {
       "path": "assets/licenses/SWUCheckin-LICENSE.txt",
-      "sha256": "41f44022fcdc3ce473c4bd17a176a6dd75ae765db3747460e10d8ecfeae76b97",
+      "sha256": "1eba7a8119e7ed06ab0a3e993d9215e73bdf8d435eb50036abb0d894754d1d30",
       "component": "SWUCheckin",
       "version": "2.1.0",
       "source": "repository:LICENSE"

@@ -32,4 +32,4 @@ Release 工作流在 PR/手动运行时只读预检同一源码的 Python 和原
 
 ## 许可证与署名
 
-MatchAll 自有源码和新的原创代码贡献采用 MatchAll 非商业源码共享许可 1.0。上游代码保留 MIT 许可及原作者署名。两份许可全文均见 [LICENSE](LICENSE)。
+MatchAll 自有源码、原创应用标志和界面线条图标和新的原创代码贡献采用 MatchAll 非商业源码共享许可 1.0。上游代码保留 MIT 许可及原作者署名。两份许可全文均见 [LICENSE](LICENSE)。
