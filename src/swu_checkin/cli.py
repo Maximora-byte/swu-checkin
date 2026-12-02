@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import formal_execution
+from .auth import AuthError
 from .models import CheckinResult
 from .runtime_lock import RuntimeLockBusy, RuntimeLockError
 from .service import (
@@ -19,12 +20,14 @@ from .service import (
     DEFAULT_RETRY_DELAY,
     CheckinService,
     DoctorReport,
+    ServiceOptions,
     random_retry_jitter,
     run_checkin,
     run_probe,
 )
 from .status import SUCCESSFUL_CHECKIN_STATUSES, SUCCESSFUL_PROBE_STATUSES, CheckinStatus
 from .storage import StatusStorageError, load_run_status, record_run_status
+from .token_store import TokenStore, TokenStoreError
 
 DEFAULT_STATUS_FILE = "/var/lib/swu-checkin/status.json"
 LOCK_BUSY_MESSAGE = "已有签到任务正在运行，本次跳过。"
@@ -40,6 +43,10 @@ def _env_int(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def _env_auth_token() -> str:
+    return os.getenv("SWUDK_AUTH_TOKEN", "")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -62,10 +69,21 @@ def _parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--json", action="store_true", dest="command_json", help="输出 schema v1 JSON")
     probe_parser = commands.add_parser("probe", help="只读检测，不提交签到")
     probe_parser.add_argument("--json", action="store_true", dest="command_json", help="输出 schema v1 JSON")
+    import_token_parser = commands.add_parser(
+        "import-token",
+        help="校验并导入外部认证令牌到受保护缓存（不提交签到）",
+    )
+    import_token_parser.add_argument(
+        "--stdin",
+        action="store_true",
+        dest="from_stdin",
+        help="从标准输入读取单行认证令牌",
+    )
+    commands.add_parser("clear-token", help="清除本地缓存的认证令牌")
     return parser
 
 
-def _credentials(*, json_output: bool) -> tuple[str, str]:
+def _username_only(*, json_output: bool = False) -> str:
     username = os.getenv("SWUDK_USERNAME", "")
     if not username:
         if json_output:
@@ -73,8 +91,16 @@ def _credentials(*, json_output: bool) -> tuple[str, str]:
             username = input().strip()
         else:
             username = input("校园网账号：").strip()
-    password = os.getenv("SWUDK_PASSWORD", "") or getpass("校园网密码：")
-    return username, password
+    return username
+
+
+def _credentials(*, json_output: bool, allow_token_only: bool = False) -> tuple[str, str, str]:
+    username = _username_only(json_output=json_output)
+    auth_token = _env_auth_token() if allow_token_only else ""
+    password = os.getenv("SWUDK_PASSWORD", "")
+    if not password and not auth_token:
+        password = getpass("校园网密码：")
+    return username, password, auth_token
 
 
 def _interactive_credentials() -> tuple[str, str]:
@@ -96,21 +122,27 @@ def _print_result(result: CheckinResult, *, json_output: bool, stream: TextIO | 
 
 
 def _execute(*, probe_only: bool, json_output: bool) -> int:
-    username, password = _credentials(json_output=json_output)
+    username, password, auth_token = _credentials(json_output=json_output, allow_token_only=True)
     started = time.perf_counter()
     redirected = contextlib.redirect_stdout(sys.stderr) if json_output else contextlib.nullcontext()
     try:
         with redirected:
             if probe_only:
-                result = run_probe(username, password, 10)
+                if auth_token:
+                    result = run_probe(username, password, 10, auth_token=auth_token)
+                else:
+                    result = run_probe(username, password, 10)
             else:
+                checkin_options: ServiceOptions = {"retry_jitter": random_retry_jitter}
+                if auth_token:
+                    checkin_options["auth_token"] = auth_token
                 result = run_checkin(
                     username,
                     password,
                     10,
                     max_attempts=_env_int("SWUDK_MAX_ATTEMPTS", DEFAULT_MAX_ATTEMPTS),
                     retry_delay=_env_int("SWUDK_RETRY_DELAY", DEFAULT_RETRY_DELAY),
-                    retry_jitter=random_retry_jitter,
+                    **checkin_options,
                 )
     except (KeyboardInterrupt, SystemExit):
         raise
@@ -185,20 +217,20 @@ def _doctor_report_passed(report: DoctorReport) -> bool:
 
 
 def _doctor() -> int:
-    username, password = _credentials(json_output=False)
-    credentials = bool(username and password)
+    username, password, auth_token = _credentials(json_output=False, allow_token_only=True)
+    credentials = bool(username and (password or auth_token))
     runtime = sys.version_info >= (3, 13)
     try:
-        report = (
-            CheckinService(timeout=10).diagnose(
+        if credentials:
+            service = CheckinService(timeout=10, auth_token=auth_token) if auth_token else CheckinService(timeout=10)
+            report = service.diagnose(
                 username,
                 password,
                 read_token_cache=False,
                 write_token_cache=False,
             )
-            if credentials
-            else None
-        )
+        else:
+            report = None
     except (KeyboardInterrupt, SystemExit):
         raise
     except Exception as error:
@@ -208,6 +240,57 @@ def _doctor() -> int:
     for label, passed in lines:
         print(f"{label:<20} {'✓' if passed else '✗'}")
     return 0 if all(passed for _label, passed in lines) else 1
+
+
+def _import_token(*, from_stdin: bool) -> int:
+    if from_stdin:
+        username = os.getenv("SWUDK_USERNAME", "").strip()
+        if not username:
+            print("认证令牌导入失败：使用 --stdin 时请先设置 SWUDK_USERNAME", file=sys.stderr)
+            return 1
+    else:
+        username = _username_only()
+        if not username:
+            print("认证令牌导入失败：账号不能为空", file=sys.stderr)
+            return 1
+    token = sys.stdin.readline().rstrip("\r\n") if from_stdin else getpass("认证令牌（输入不显示）：")
+    if not token:
+        print("认证令牌导入失败：认证令牌不能为空", file=sys.stderr)
+        return 1
+    try:
+        CheckinService(timeout=10).import_auth_token(username, token)
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except AuthError:
+        print("认证令牌校验失败，未写入缓存。", file=sys.stderr)
+        return 1
+    except (TokenStoreError, OSError):
+        print("认证令牌缓存写入失败。", file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"认证令牌导入失败：{type(error).__name__}", file=sys.stderr)
+        return 1
+    print("认证令牌已验证并保存至受保护缓存。")
+    return 0
+
+
+def _clear_token() -> int:
+    username = _username_only()
+    if not username:
+        print("清除本地认证令牌缓存失败：账号不能为空", file=sys.stderr)
+        return 1
+    try:
+        TokenStore().delete(username)
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except (TokenStoreError, OSError):
+        print("清除本地认证令牌缓存失败。", file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"清除本地认证令牌缓存失败：{type(error).__name__}", file=sys.stderr)
+        return 1
+    print("已清除本地认证令牌缓存。")
+    return 0
 
 
 def _status(status_file: str | None) -> int:
@@ -233,14 +316,20 @@ def _status(status_file: str | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.command in {"setup", "doctor", "status"} and (args.json_output or args.probe):
-        parser.error("setup、doctor 和 status 不支持旧式 --json/--probe 选项")
+    if args.command in {"setup", "doctor", "status", "import-token", "clear-token"} and (
+        args.json_output or args.probe
+    ):
+        parser.error("setup、doctor、status、import-token 和 clear-token 不支持旧式 --json/--probe 选项")
     if args.command == "setup":
         return _setup()
     if args.command == "doctor":
         return _doctor()
     if args.command == "status":
         return _status(args.status_file)
+    if args.command == "import-token":
+        return _import_token(from_stdin=args.from_stdin)
+    if args.command == "clear-token":
+        return _clear_token()
 
     if args.command == "run" and args.probe:
         parser.error("run 不能与旧式 --probe 同时使用")

@@ -88,11 +88,31 @@ These values cannot currently be derived before starting the flow and remain del
 5. Update the narrow stage validator and add offline valid/invalid fixtures before changing production behavior.
 6. Never add a fallback to the old Base64 value, an unvalidated redirect or a guessed callback.
 
+## Known SWU outage: 2026-12-02 `:443` `redirect_uri` mismatch
+
+Starting on 2026-12-02, `of.swu.edu.cn` began emitting an OAuth `redirect_uri` with an explicit default port (`:443`), while `uaaap.swu.edu.cn` (`SWU_CAS2_FEDERAL`) rejects that URI as an unauthorized service (`未认证授权的服务`). During discovery, this fails closed at Stage 2 with `OAuthDiscoveryError (unexpected_status)` (CLI result code `4`, `stage=auth`).
+
+Client-side `:443` stripping alone does not bypass this server-side registration mismatch: even if the `:443` port were removed locally, returning to the `of.swu.edu.cn` callback without `:443` hits HTTP `500` (`第三方授权异常`) on `of.swu.edu.cn`. In line with the security boundary above, the client does not rewrite or guess callback URLs.
+
+### Temporary validated `fighter-auth-token` fallback
+
+While SWU resolves the `SWU_CAS2_FEDERAL` mismatch, operators may supply a validated `fighter-auth-token` obtained from a trusted browser session:
+
+1. Sign in to `https://of.swu.edu.cn/` using an unaffected login method (such as DingTalk QR or SMS/email verification code) and wait until the browser redirects back to `https://of.swu.edu.cn/#/...`.
+2. Read the active token from DevTools Console via `localStorage.getItem("access_token") || sessionStorage.getItem("access_token")`, or from the `fighter-auth-token` request header on `/gateway/...` requests.
+3. With `SWUDK_USERNAME` set, either import it into the platform `TokenStore` (POSIX `0600` / Windows DPAPI) via `swu-checkin import-token` (hidden `getpass` prompt) or `swu-checkin import-token --stdin` (intentionally no `--token` CLI flag so tokens never appear in process lists or shell history), or inject it via `SWUDK_AUTH_TOKEN` (`SWU_TOKEN` in GitHub Actions). Remove a cached entry with `swu-checkin clear-token`.
+
+Security and lifetime caveats: never paste tokens into logs, issues, or shell arguments. Server-side token TTL on `of.swu.edu.cn` is opaque and typically shorter than 24 hours, so this mechanism is strictly a temporary fallback until SWU repairs `SWU_CAS2_FEDERAL`, not a permanent unattended replacement.
+
 ## Authentication, cache and retry boundaries
+
+Authentication precedence is `SWUDK_AUTH_TOKEN` → local `TokenStore` (`auth-token-cache`; `doctor` never reads or writes `TokenStore`) → username/password OAuth login (`SWUDK_PASSWORD`). `SWUDK_USERNAME` remains mandatory for all paths. Any externally supplied token (`SWUDK_AUTH_TOKEN` or `import-token`) is rejected fail-closed before any HTTP request if it is empty, contains whitespace or control characters, is non-ASCII, or exceeds 512 characters, and is then validated live against `GET /gateway/fighter-middle/api/auth/user` requiring `student_id == SWUDK_USERNAME`; an account mismatch fails closed immediately and never silently falls back.
+
+Environment-supplied `SWUDK_AUTH_TOKEN` is supported by `run`, `probe`, `doctor`, and the default CLI invocation, and is never written into `TokenStore`. If `SWUDK_AUTH_TOKEN` is rejected as expired (HTTP 401/403): when `SWUDK_PASSWORD` is also configured, the client logs `"预置认证令牌已失效，回退至账号密码认证"` and falls back automatically to cached/password authentication; when `SWUDK_PASSWORD` is unset (token-only mode), it fails closed with `DATA_ERROR` (non-retryable) without prompting via `getpass`. `swu-checkin import-token [--stdin]` and `swu-checkin clear-token` are non-formal, unlocked helper commands that never write `status.json`, never submit a check-in, and do not accept `--json` or `--probe`; `setup` remains strict interactive username/password verification.
 
 `get_info.py` exchanges the final ticket for a token; `service.py` then validates the returned student identity against the requested username before using or caching it. A cache hit is revalidated against the identity endpoint and does not recheck the current password. Invalid token rejection or identity mismatch at this initial boundary can delete/replace a cache entry in both formal and probe modes.
 
-After initial validation, formal execution permits one fresh-auth recovery only when a cache-backed session is explicitly rejected during the pre-submit business reads. HTTP 401/403 or top-level business `code` 401/403 is the recognized signal; schema, JSON, timeout and unknown business responses are not. Probe does not perform that later recovery. `doctor` and `setup` use fresh authentication and do not read or write TokenStore.
+After initial validation, formal execution permits one fresh-auth recovery only when a cache-backed session is explicitly rejected during the pre-submit business reads. HTTP 401/403 or top-level business `code` 401/403 is the recognized signal; schema, JSON, timeout and unknown business responses are not. Probe does not perform that later recovery. `doctor` (whether using `SWUDK_AUTH_TOKEN` or fresh password authentication) and `setup` do not read or write TokenStore.
 
 Authentication has bounded captcha acquisition/OCR retries and can refetch/repost a captcha when the server explicitly rejects it. With an injected manual provider, only the current session's image bytes reach the callback; cancellation, invalid answers or provider failure end authentication without falling back to OCR. The synchronous provider must run off the UI thread and bound its own wait; the HTTP timeout does not interrupt user input. Complete authentication retries are owned by the service's outer policy: authentication network classifications can retry, while rejected credentials, final captcha failure and structural authentication failures stop. These authentication POSTs are separate from the at-most-one check-in submission POST per formal business call. No submit/readback error triggers reauthentication followed by a second check-in submission in that call. Android explicitly limits each confirmed manual operation to one outer attempt.
 

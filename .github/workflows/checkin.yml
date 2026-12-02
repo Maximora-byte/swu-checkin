@@ -29,13 +29,16 @@ jobs:
           - name: "账号1"
             username_secret: SWU_USERNAME
             password_secret: SWU_PASSWORD
+            token_secret: SWU_TOKEN
           # 如需添加更多账号，取消下面的注释并配置对应的 Secrets
           # - name: "账号2"
           #   username_secret: SWU_USERNAME_2
           #   password_secret: SWU_PASSWORD_2
+          #   token_secret: SWU_TOKEN_2
           # - name: "账号3"
           #   username_secret: SWU_USERNAME_3
           #   password_secret: SWU_PASSWORD_3
+          #   token_secret: SWU_TOKEN_3
     
     name: 签到 - ${{ matrix.account.name }}
     
@@ -65,6 +68,7 @@ jobs:
         env:
           SWUDK_USERNAME: ${{ secrets[matrix.account.username_secret] }}
           SWUDK_PASSWORD: ${{ secrets[matrix.account.password_secret] }}
+          SWUDK_AUTH_TOKEN: ${{ secrets[matrix.account.token_secret] }}
           # 瞬时失败自动重试：总尝试 3 次，首次等待 8 秒后指数退避
           SWUDK_MAX_ATTEMPTS: "3"
           SWUDK_RETRY_DELAY: "8"
@@ -79,15 +83,15 @@ jobs:
           echo "========================================="
           echo ""
           
-          if [ -z "$SWUDK_USERNAME" ] || [ -z "$SWUDK_PASSWORD" ]; then
-            echo "❌ 账号或密码未配置，跳过签到"
+          if [ -z "$SWUDK_USERNAME" ] || { [ -z "$SWUDK_PASSWORD" ] && [ -z "$SWUDK_AUTH_TOKEN" ]; }; then
+            echo "❌ 账号或认证凭据未配置，跳过签到"
             echo "请在 GitHub Secrets 中配置："
             echo "  - ${{ matrix.account.username_secret }}"
-            echo "  - ${{ matrix.account.password_secret }}"
+            echo "  - ${{ matrix.account.password_secret }} 或 ${{ matrix.account.token_secret }}"
             {
               echo "status_code=CONFIG_ERROR"
-              echo "status_msg=账号或密码未配置"
-              echo "full_result=账号或密码未配置"
+              echo "status_msg=账号或认证凭据未配置"
+              echo "full_result=账号或认证凭据未配置"
               echo "exit_code=1"
             } >> "$GITHUB_OUTPUT"
             exit 1

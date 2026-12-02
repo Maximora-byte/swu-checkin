@@ -88,3 +88,61 @@ def test_missing_or_failed_summary_cannot_become_success(ok):
         _script("最终状态检查"),
     )
     assert _run(final, {"CHECKIN_OK": ok}).returncode == 1
+
+
+def test_workflow_maps_optional_token_secret_for_accounts():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "token_secret: SWU_TOKEN" in text
+    assert "SWUDK_AUTH_TOKEN: ${{ secrets[matrix.account.token_secret] }}" in _step("执行签到")
+
+
+@pytest.mark.parametrize(
+    ("username", "password", "auth_token", "expected_ok"),
+    [
+        ("20260000000", "password", "", True),
+        ("20260000000", "", "supplied-token", True),
+        ("20260000000", "password", "supplied-token", True),
+        ("", "password", "", False),
+        ("", "", "supplied-token", False),
+        ("20260000000", "", "", False),
+        ("", "", "", False),
+    ],
+)
+def test_checkin_config_guard_accepts_password_or_token_with_username(
+    tmp_path,
+    username: str,
+    password: str,
+    auth_token: str,
+    expected_ok: bool,
+):
+    output = tmp_path / "outputs"
+    output.write_text("", encoding="utf-8")
+    values = {
+        "matrix.account.name": "账号1",
+        "matrix.account.username_secret": "SWU_USERNAME",
+        "matrix.account.password_secret": "SWU_PASSWORD",
+        "matrix.account.token_secret": "SWU_TOKEN",
+    }
+    guard_prefix = _script("执行签到").split("set +e\n", 1)[0]
+    script = re.sub(r"\$\{\{\s*(.*?)\s*\}\}", lambda match: values[match[1]], guard_prefix)
+    result = _run(
+        script,
+        {
+            "GITHUB_OUTPUT": str(output),
+            "SWUDK_USERNAME": username,
+            "SWUDK_PASSWORD": password,
+            "SWUDK_AUTH_TOKEN": auth_token,
+        },
+    )
+
+    assert (result.returncode == 0) is expected_ok, result.stderr
+    if auth_token:
+        assert auth_token not in result.stdout + result.stderr
+    if expected_ok:
+        assert output.read_text(encoding="utf-8") == ""
+    else:
+        written = output.read_text(encoding="utf-8")
+        assert "status_code=CONFIG_ERROR" in written
+        assert "exit_code=1" in written
+        assert "SWU_PASSWORD" in result.stdout
+        assert "SWU_TOKEN" in result.stdout

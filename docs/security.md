@@ -8,13 +8,13 @@
 
 ## 凭据
 
-- 本地 CLI 通过环境变量或 `input()` / `getpass()` 获取凭据，不保存密码；`setup` 始终交互输入
-- GitHub Actions 使用 Repository Secrets
+- 本地 CLI 通过环境变量（含可选 `SWUDK_AUTH_TOKEN`）或 `input()` / `getpass()` 获取凭据，不保存密码；`setup` 始终交互输入账号密码；`import-token` 仅接受无回显 `getpass` 或 `--stdin`，刻意不提供 `--token` 参数，避免令牌暴露在进程列表或 shell 历史中
+- GitHub Actions 使用 Repository Secrets（含可选临时应急 `SWU_TOKEN`）
 - Windows 安装脚本和桌面版分别使用当前用户、当前机器绑定的 DPAPI 密文；不得将密文复制到其他账号/机器后期待可用
 - macOS 桌面仅在显式保存时使用系统文件型钥匙串；读取/清除也由按钮触发，token 仅在进程内存，失败不回退明文文件。完整边界见 [macOS 指南](macos-desktop.md)
 - Android 默认不保存账号；显式勾选后才使用 Android Keystore AES-256-GCM 加密账号文件，读取/清除由按钮触发，token 仅在进程内存。密文位于 `noBackupFilesDir`，应用禁止备份和数据迁移；详细行为见 [Android 指南](android-client.md)
-- systemd 使用 `/etc/swu-checkin/credentials.env`，要求 `0600 root:root`
-- 凭据、验证码、token、ticket、OAuth state/code 不得进入 Git、Issue、PR、截图或日志
+- systemd 使用 `/etc/swu-checkin/credentials.env`（要求 `0600 root:root`，可按需加入 `SWUDK_AUTH_TOKEN`），或通过 `import-token` 写入受限的 `/var/lib/swu-checkin/auth-token-cache`
+- 凭据、验证码、token、ticket、OAuth state/code 不得进入命令行参数、Git、Issue、PR、截图或日志
 
 DPAPI、Keychain 和 Keystore 保护持久化秘密；它们不能证明设备可信，也不消除运行时内存里的账号、密码或 token。Android 密钥不以文件形式导出，但当前没有要求生物识别解锁、硬件支持声明或设备完整性证明；损坏密文、丢失密钥和验证失败均停止读取，不回退明文。POSIX CLI token cache 使用文件权限保护，内容并未加密。不要让不可信程序访问运行账号或状态目录。
 
@@ -32,7 +32,12 @@ DPAPI、Keychain 和 Keystore 保护持久化秘密；它们不能证明设备�
 - 初始身份校验明确拒绝 token 或账号绑定不一致时，清理对应 cache 并重新认证；没有 cache 时也会认证并尝试保存验证结果
 - 只有来自 cache 的 session 在**提交前业务读取阶段**收到明确 HTTP 401/403 或顶层业务 `code` 401/403 时，正式流程才清 cache 并 fresh-auth 恢复一次；新 session 再失效则停止
 - schema、JSON、超时、网络错误和未知业务码不会被误判为会话失效，也不会仅因此清 cache
-- `doctor` 和 `setup` fresh-auth 并检查只读接口，不读写 TokenStore、不写运行状态
+- 认证优先级为 `SWUDK_AUTH_TOKEN` → 本地 `TokenStore`（`doctor` 不读写 `TokenStore`）→ 账号密码 OAuth 登录（`SWUDK_PASSWORD`）；所有路径均强制要求 `SWUDK_USERNAME`
+- 外部传入的 `SWUDK_AUTH_TOKEN` 和 `import-token` 输入在发出任何 HTTP 请求前先做格式校验，拒绝空值、空白/控制字符、非 ASCII 或超过 512 字符的值；随后实时请求 `GET /gateway/fighter-middle/api/auth/user` 强制校验 `student_id == SWUDK_USERNAME`，账号不匹配立即 fail-closed，绝不静默回退
+- 环境变量提供的 `SWUDK_AUTH_TOKEN` **不会**写入 `TokenStore`。仅当其返回 HTTP 401/403 且同时配置 `SWUDK_PASSWORD` 时，才输出 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至缓存/密码认证；未配置 `SWUDK_PASSWORD`（纯令牌模式）时直接以 `data_error` fail-closed 终止（不重试、不弹出 `getpass`）
+- `swu-checkin import-token [--stdin]` 仅在实时学号校验通过后原子写入平台 `TokenStore`（POSIX `0600` / Windows DPAPI）；`swu-checkin clear-token` 删除对应账号的本地缓存记录。两者均不获取正式锁、不写 `status.json`、不提交签到
+- `doctor` 支持可选 `SWUDK_AUTH_TOKEN` 或 fresh-auth 账号密码检查只读接口，仍不读写 `TokenStore`、不写运行状态；`setup` 始终强制交互式账号密码验证，不采用环境变量或 `TokenStore`
+- `of.swu.edu.cn` 服务端 `fighter-auth-token` TTL 不公开（通常短于 24 小时），预置或导入令牌仅作为学校认证故障期间的临时回退方案，不能替代长期无人值守认证
 - `probe` 不提交签到、不写正式运行状态、不获取正式运行锁；它可因初始身份校验替换 cache，但不会恢复业务读取阶段才失效的 cached session
 
 “只读”是业务边界，不代表零网络请求、零 HTTP POST 或所有本地文件均不可变。认证、宿舍查询和任务查询本身可能用 POST。桌面定时只读检测还会保存非敏感的最近定时结果；与正式 `status.json` 分开。
@@ -58,7 +63,7 @@ DPAPI、Keychain 和 Keystore 保护持久化秘密；它们不能证明设备�
 - 锁文件不保存 PID、账号、token、payload 或业务状态；文件存在不代表锁被持有
 - 同一锁域中的第二个正式 CLI 本地跳过，退出 `0`，只向 stderr 输出固定消息；即使 `--json` 也不输出结果文档、不写状态
 - 桌面锁冲突不会提交，但不会沿用 CLI 的 exit-0/no-op 呈现；桌面定时入口异常退出 `1`
-- `probe`、`doctor`、`setup`、`status` 不获取正式锁；直接调用 Python 业务 API 也不自动加锁
+- `probe`、`doctor`、`setup`、`status`、`import-token`、`clear-token` 不获取正式锁；直接调用 Python 业务 API 也不自动加锁
 
 锁只协调同一机器、同一路径的协作进程，不能阻止学校 App、其他机器或不同锁路径同时操作。不得删除正在使用的锁文件来“解锁”；默认路径与覆盖方式见 [CLI 参考](cli-reference.md)。
 
