@@ -108,7 +108,7 @@ def _verify_zip_licenses(archive_path: Path, root: Path, prefix: str, repository
             else "SWUCheckin.app/Contents/Resources/LICENSE"
         )
         if archive.read(license_name) != repository_license:
-            raise ValueError("native package does not contain the repository's exact MIT license")
+            raise ValueError("native package does not contain the repository's exact license text")
         for component in inventory["components"]:
             if not isinstance(component, dict) or not component.get("name") or not component.get("files"):
                 raise ValueError("native license component has no preserved license files")

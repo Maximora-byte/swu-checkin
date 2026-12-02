@@ -4,7 +4,7 @@ version = "2.4.1"
 description = "西南大学钉钉查寝自动打卡脚本"
 readme = "README.md"
 requires-python = ">=3.13"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 authors = [
     { name = "MatchAll" }
 ]

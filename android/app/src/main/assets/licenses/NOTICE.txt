@@ -1,6 +1,6 @@
 SWUCheckin Android distribution notices
 
-This application is distributed under the project MIT license in
+This application is distributed under the project license terms in
 SWUCheckin-LICENSE.txt. Third-party code retains its original licenses.
 
 Chaquopy 17.0.0 embeds CPython 3.13.9-0 with its upstream Android build.

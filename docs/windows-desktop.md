@@ -82,7 +82,7 @@ Windows x64 桌面版由 MatchAll 维护，项目版本 **2.4.1**；安装器与
 - `LICENSE-INVENTORY.json`：实际 CPython、Tcl/Tk、依赖分发包与 vendor 的原文位置、版本、来源和 SHA256；缺项使构建失败
 - `SHA256SUMS.txt`：按路径排序的文件 SHA256 清单（不包含其自身）
 
-源文件清单由 Git 跟踪文件和未忽略的新文件组成；发行 stage 拒绝 `source_dirty=true`。摘要不是数字签名。新版打包保留项目 MIT、真实 CPython 3.13.15、Tcl/Tk 8.6.15、依赖与包内 vendor 的许可/NOTICE。资源在 `_internal/build-info/` 带逐文件清单，安装器与 Portable 使用同一冻结目录；构建和 stage 均核对实际字节，完整依赖/模型版本变化时须重新盘点。
+源文件清单由 Git 跟踪文件和未忽略的新文件组成；发行 stage 拒绝 `source_dirty=true`。摘要不是数字签名。新版打包保留项目许可、真实 CPython 3.13.15、Tcl/Tk 8.6.15、依赖与包内 vendor 的许可/NOTICE。资源在 `_internal/build-info/` 带逐文件清单，安装器与 Portable 使用同一冻结目录；构建和 stage 均核对实际字节，完整依赖/模型版本变化时须重新盘点。
 
 可用 `Get-FileHash -Algorithm SHA256 <安装包路径>` 与可信渠道提供的清单核对。构建固定依赖版本、排序清单、哈希种子及源码时间以提高可追溯性；操作系统、编译器、签名及压缩差异仍可能影响二进制，因此不声称跨机器逐字节可重现。
 

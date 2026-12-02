@@ -50,6 +50,6 @@ app = BUNDLE(
         "CFBundleVersion": version,
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "15.0",
-        "NSHumanReadableCopyright": "Developed by MatchAll; MIT, original copyright retained in bundled LICENSE",
+        "NSHumanReadableCopyright": "Developed by MatchAll; see bundled LICENSE for license terms and attribution",
     },
 )

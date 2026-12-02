@@ -42,7 +42,7 @@ PYTHON=python3 ./scripts/macos/build.sh
 
 构建严格使用 `uv.lock`，业务核心不变。官方 ONNX Runtime 1.30.0 不提供 Intel macOS wheel；仅 Darwin/x86_64 使用最后提供 CPython 3.13 Intel wheel 的 1.23.2，其他平台仍保持现有 1.30.0。新增的该分支依赖须通过各原生 job 的生产依赖漏洞审计，不以降级掩盖不可用状态。PyInstaller 6.16.0 与构建依赖固定在脚本中。不能在 Linux/Windows 交叉构建此 `.app`；各架构的原生 OCR/numpy/ONNX Runtime 扩展必须真实可安装和加载。
 
-新版包在 `Contents/Resources/` 保留项目 MIT，`build-info/` 保留来源、实际 CPython 3.13.15、Tcl/Tk 8.6.18、依赖分发包与包内 vendor 的原文及逐文件哈希。许可目录与对应文件必须直接可读，不能以软链接遗漏材料；缺项或哈希不一致使构建失败。资源在签名前冻结，签名后不改 `.app`。公开 ZIP 的审核再次比较包内外来源/许可字节；源码里的清单不代替实际两架构包检查。
+新版包在 `Contents/Resources/` 保留项目许可，`build-info/` 保留来源、实际 CPython 3.13.15、Tcl/Tk 8.6.18、依赖分发包与包内 vendor 的原文及逐文件哈希。许可目录与对应文件必须直接可读，不能以软链接遗漏材料；缺项或哈希不一致使构建失败。资源在签名前冻结，签名后不改 `.app`。公开 ZIP 的审核再次比较包内外来源/许可字节；源码里的清单不代替实际两架构包检查。
 
 CI 单独执行 `packaging/macos/keychain_smoke.py`，在 runner 默认钥匙串建立独立随机命名的**合成测试项**，验证新增、读取、更新、删除、缺失；不修改/解锁钥匙串，也不访问生产应用项。锁定或不可用会明确失败。此脚本仅接受一次性 GitHub macOS runner；本地构建不运行它，构建元数据如实记录该项是否执行。构建脚本随后运行冻结 `.app` 的 `--self-test`：实际创建 Tk 窗口、检查初始空账号与无后台调度、加载 OCR 模型进行合成图片推理、验证 TLS 信任资源、时区和运行锁。该冻结自测本身不访问钥匙串或学校。构建还验证 Mach-O 架构、ad-hoc 签名完整性以及拒绝 `--scheduled`。
 

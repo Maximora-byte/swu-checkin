@@ -1,6 +1,6 @@
 # Android 分发许可材料
 
-`android/app/src/main/assets/licenses/` 会作为普通 Android assets 打进 debug 和 release APK。项目 MIT、Chaquopy、CPython、原生库以及 bootstrap 中被上游 `.py` 打包规则遗漏的第三方许可都保留原文。没有把第三方项目改标成项目 MIT。
+`android/app/src/main/assets/licenses/` 会作为普通 Android assets 打进 debug 和 release APK。项目许可、Chaquopy、CPython、原生库以及 bootstrap 中被上游 `.py` 打包规则遗漏的第三方许可都保留原文。第三方组件沿用各自的许可。
 
 `inventory.json` 是审核过的分发输入清单，记录原始来源、版本、文件 SHA-256 和转换方式。清单同时包括：
 
