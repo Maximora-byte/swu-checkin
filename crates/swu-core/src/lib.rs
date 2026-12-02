@@ -6,8 +6,11 @@ pub mod client;
 pub mod coordinate_history;
 pub mod des;
 pub mod geocoding;
+mod html_dom;
+pub mod identity;
 pub mod login;
 pub mod models;
+pub mod oauth_flow;
 pub mod status;
 pub mod time_utils;
 
