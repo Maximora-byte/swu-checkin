@@ -256,7 +256,7 @@ def validate(case, result, status_file, calls):
 def execute(command, case):
     name = case["id"]
     with tempfile.TemporaryDirectory(prefix="swu-contract-") as directory, Stub(name) as server:
-        work = Path(directory)
+        work = Path(directory).resolve(strict=True)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         thread.start()
         try:
