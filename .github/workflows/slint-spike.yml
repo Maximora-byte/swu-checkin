@@ -125,8 +125,11 @@ jobs:
           tarball="$RUNNER_TEMP/$release.tar.gz"
           curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$release.tar.gz" -o "$tarball"
           echo "901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd  $tarball" | shasum -a 256 -c -
-          tar -xzf "$tarball" -C "$HOME/.cargo/bin" --strip-components=1 "$release/cargo-deny"
-          cargo deny --locked fetch
+          tools_dir="$RUNNER_TEMP/slint-audit-tools"
+          mkdir -p "$tools_dir"
+          tar -xzf "$tarball" -C "$tools_dir" --strip-components=1 "$release/cargo-deny"
+          echo "$tools_dir" >> "$GITHUB_PATH"
+          PATH="$tools_dir:$PATH" cargo deny --locked fetch db
 
       - name: Audit advisories, bans, licenses and sources
         if: runner.os == 'macOS'
