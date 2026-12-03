@@ -1,0 +1,12 @@
+[package]
+name = "swu-android-bindgen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+uniffi = { version = "=0.29.5", default-features = false, features = ["cli"] }

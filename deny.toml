@@ -44,6 +44,48 @@ allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 name = "slint-build"
 allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 
+# Android scaffolding and build-time procedural macros.
+[[licenses.exceptions]]
+name = "uniffi"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "uniffi_core"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "uniffi_internal_macros"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "uniffi_macros"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "uniffi_meta"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "uniffi_pipeline"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+# Additional host-only Kotlin generator packages.
+[[licenses.exceptions]]
+name = "uniffi_bindgen"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "uniffi_udl"
+version = "=0.29.5"
+allow = ["MPL-2.0"]
+
 [bans]
 # When adding the Task 12 spike and Task 16 UI, audit locked i-slint-*
 # packages individually before granting package-specific royalty-free exceptions.

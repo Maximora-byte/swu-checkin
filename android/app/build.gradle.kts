@@ -2,7 +2,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.chaquo.python")
 }
 
 val releaseStore = providers.environmentVariable("SWU_ANDROID_KEYSTORE").orNull
@@ -28,6 +27,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+    packaging.jniLibs.excludes += setOf("lib/armeabi*/**", "lib/x86/**", "lib/mips*/**")
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -51,12 +51,17 @@ android {
             versionNameSuffix = "-debug"
         }
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isDebuggable = false
             if (signedRelease) signingConfig = signingConfigs.getByName("previewRelease")
         }
     }
     testBuildType = testedBuildType
+    sourceSets["main"].apply {
+        java.srcDirs("build/generated/uniffi/kotlin")
+        jniLibs.srcDirs("build/generated/uniffi/jniLibs")
+    }
     sourceSets.getByName("release").assets.srcDir("build/generated/release-provenance")
 }
 
@@ -66,23 +71,12 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doFirst { require(signedRelease) { "Android release build requires the protected persistent signing key." } }
 }
 
-chaquopy {
-    defaultConfig {
-        version = "3.13"
-        pip { install("-r", "../requirements-android.txt") }
-    }
-    sourceSets {
-        getByName("main") {
-            srcDir("../../src")
-        }
-    }
-}
-
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:rules:1.6.1")
