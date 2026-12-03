@@ -1,10 +1,13 @@
+mod admin;
 mod args;
+mod commands_readonly;
 #[cfg(feature = "contract-offline")]
 mod contract_offline;
 mod offline;
 
 use args::{Channel, Cli, Operation};
 use clap::{Parser, error::ErrorKind};
+use commands_readonly::ReadOperation;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::ExitCode;
@@ -15,12 +18,16 @@ fn inactive() -> i32 {
     1
 }
 
-fn execute(_probe: bool, _json: bool) -> i32 {
+fn execute(probe: bool, json: bool) -> i32 {
     #[cfg(feature = "contract-offline")]
     if std::env::var_os("SWU_CONTRACT_URL").is_some() {
-        return contract_offline::execute(_probe, _json);
+        return contract_offline::execute(probe, json);
     }
-    inactive()
+    if probe {
+        commands_readonly::inspect(ReadOperation::Probe { json })
+    } else {
+        inactive()
+    }
 }
 
 fn formal(json: bool) -> i32 {
@@ -101,13 +108,13 @@ fn run() -> i32 {
         Some(Operation::Probe { json }) => execute(true, json || args.json),
         None if args.probe || readonly => execute(true, args.json),
         None => formal(args.json),
-        Some(
-            Operation::Setup(_)
-            | Operation::Doctor(_)
-            | Operation::ImportToken { .. }
-            | Operation::ClearToken(_)
-            | Operation::Admin { .. },
-        ) => inactive(),
+        Some(Operation::Setup(_)) => commands_readonly::inspect(ReadOperation::Setup),
+        Some(Operation::Doctor(_)) => commands_readonly::inspect(ReadOperation::Doctor),
+        Some(Operation::ImportToken { stdin, .. }) => commands_readonly::import_token(stdin),
+        Some(Operation::ClearToken(_)) => commands_readonly::clear_token(),
+        Some(Operation::Admin {
+            command: args::AdminOperation::SetCredentials { sync_notify },
+        }) => admin::set_credentials(sync_notify),
     }
 }
 

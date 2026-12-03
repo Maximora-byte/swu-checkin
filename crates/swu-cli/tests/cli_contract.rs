@@ -55,37 +55,130 @@ fn version_and_legacy_flag_safety() {
 }
 
 #[test]
-fn unimplemented_commands_exit_before_reading_credentials() {
-    for args in [
-        &["setup"][..],
-        &["doctor"],
-        &["probe", "--json"],
-        &["--json", "probe"],
-        &["--probe"],
-        &["import-token", "--stdin"],
-        &["clear-token"],
-        &["admin", "set-credentials", "--sync-notify"],
-    ] {
-        exact(
-            cli(args)
-                .env("SWUDK_LOCK_FILE", "relative-guard")
-                .output()
-                .unwrap(),
-            1,
-            "",
-            "此命令尚未启用。\n",
-        );
+fn admin_rejects_noninteractive_or_unprivileged_use() {
+    let result = cli(&["admin", "set-credentials"]).output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    let error = String::from_utf8(result.stderr).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(matches!(
+            error.trim_end(),
+            "请使用 sudo 运行此命令。" | "请在交互终端输入凭据。"
+        ));
+    } else {
+        assert_eq!(error.trim_end(), "此管理命令仅支持 Linux。");
     }
-    exact(
-        cli(&["--json"])
+}
+
+#[test]
+fn readonly_commands_handle_missing_sessions_without_lock_or_status_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("checkin.lock");
+    let status = dir.path().join("status.json");
+    for args in [&["probe", "--json"][..], &["--json", "probe"], &["--json"]] {
+        let out = cli(args)
+            .env("SWUDK_USERNAME", "synthetic")
             .env("SWUDK_PROBE_ONLY", "1")
-            .env("SWUDK_LOCK_FILE", "relative-guard")
+            .env("SWUDK_STATUS_FILE", &status)
+            .env("SWUDK_LOCK_FILE", &lock)
             .output()
-            .unwrap(),
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let result = swu_core::models::CheckinResult::from_json_str(
+            std::str::from_utf8(&out.stdout).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result.mode, swu_core::models::RunMode::Probe);
+        assert!(!lock.exists());
+        assert!(!status.exists());
+    }
+    let doctor = cli(&["doctor"])
+        .env("SWUDK_USERNAME", "synthetic")
+        .env("SWUDK_STATUS_FILE", &status)
+        .output()
+        .unwrap();
+    assert_eq!(doctor.status.code(), Some(1));
+    assert!(
+        String::from_utf8(doctor.stdout)
+            .unwrap()
+            .contains("SWU Authentication")
+    );
+    let setup = cli(&["setup"])
+        .env("SWUDK_USERNAME", "synthetic")
+        .env("SWUDK_STATUS_FILE", &status)
+        .output()
+        .unwrap();
+    assert_eq!(setup.status.code(), Some(1));
+    assert!(
+        String::from_utf8(setup.stdout)
+            .unwrap()
+            .contains("配置验证失败")
+    );
+    exact(
+        cli(&["import-token", "--stdin"]).output().unwrap(),
         1,
         "",
-        "此命令尚未启用。\n",
+        "认证令牌导入失败：使用 --stdin 时请先设置 SWUDK_USERNAME\n",
     );
+    exact(
+        cli(&["clear-token"])
+            .env("SWUDK_USERNAME", "synthetic")
+            .env("SWUDK_STATUS_FILE", &status)
+            .output()
+            .unwrap(),
+        0,
+        "已清除本地认证令牌缓存。\n",
+        "",
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn import_rejects_invalid_stdin_and_clear_is_account_scoped() {
+    use std::io::Write;
+    use swu_core::service::TokenStore;
+    use swu_platform::token_store::FileTokenStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let status = dir.path().join("status.json");
+    let file = dir.path().join("auth-token-cache");
+    let store = FileTokenStore::new(&file);
+    store.save("fixture", "synthetic-token", "fixture").unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let mut child = cli(&["import-token", "--stdin"])
+        .env("SWUDK_USERNAME", "fixture")
+        .env("SWUDK_STATUS_FILE", &status)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"invalid synthetic sentinel\r\n")
+        .unwrap();
+    exact(
+        child.wait_with_output().unwrap(),
+        1,
+        "",
+        "认证令牌校验失败，未写入缓存。\n",
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    for user in ["other", "fixture"] {
+        exact(
+            cli(&["clear-token"])
+                .env("SWUDK_USERNAME", user)
+                .env("SWUDK_STATUS_FILE", &status)
+                .output()
+                .unwrap(),
+            0,
+            "已清除本地认证令牌缓存。\n",
+            "",
+        );
+        assert_eq!(file.exists(), user == "other");
+    }
 }
 
 #[test]
