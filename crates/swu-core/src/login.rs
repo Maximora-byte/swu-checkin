@@ -1,4 +1,57 @@
+//! SWU unified-identity login: OAuth/CAS discovery, captcha, and token exchange.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::Read;
+use std::time::Duration;
+
+use reqwest::blocking::Client;
+use reqwest::header::{COOKIE, HeaderValue, LOCATION, SET_COOKIE};
+use serde_json::Value;
+use url::Url;
+
 use crate::auth::{AuthError, AuthFailureReason};
+use crate::des::des_encrypt_pair;
+use crate::identity::{choose_identity_code, identity_selection_data};
+use crate::oauth_flow::{
+    AuthRedirectTarget, CAS_LOGIN_ENTRY_URL, OAuthDiscoveryDetail, OAuthDiscoveryError, OAuthFlow,
+    TRUSTED_SWU_HOSTS, build_cas_callback_url, build_idm_authorize_url, build_login_form_data,
+    discover_federated_cas_login_url, extract_ticket_from_url, parse_login_form,
+    resolve_auth_chain_hop, resolve_legacy_idm_login_redirect, resolve_trusted_redirect,
+    validate_cas_callback_response, validate_cas_login_url, validate_idm_login_response,
+    validate_idm_login_url, validate_oauth_authorize_url, validate_trusted_swu_url,
+};
+
+pub const TOKEN_EXCHANGE_URL: &str =
+    "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token";
+pub const MAX_CAPTCHA_BYTES: usize = 1024 * 1024;
+pub const MAX_AUTH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+const CREDENTIAL_REJECTION_MARKERS: &[&str] =
+    &["用户名或密码", "账号或密码", "用户名密码错误", "密码错误"];
+const CAPTCHA_REJECTION_MARKERS: &[&str] = &["验证码错误", "验证码不正确", "validateCode"];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CaptchaProviderError;
+
+impl fmt::Display for CaptchaProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("验证码处理失败")
+    }
+}
+
+impl std::error::Error for CaptchaProviderError {}
+
+/// Image-only challenge solver; receives only raw image bytes, never credentials or session state.
+pub trait CaptchaProvider: Send + Sync {
+    fn solve(&self, image_bytes: &[u8]) -> Result<Option<String>, CaptchaProviderError>;
+
+    /// Whether an implausible answer should retry with a fresh challenge image (OCR mode).
+    /// Manual/interactive providers return false so cancellation or invalid input fails immediately.
+    fn retry_on_implausible(&self) -> bool {
+        false
+    }
+}
 
 pub fn is_plausible_captcha(value: &str) -> bool {
     value.len() >= 3 && value.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -9,10 +62,691 @@ pub fn manual_captcha(
     image: &[u8],
     prompt: impl FnOnce(&[u8]) -> Option<String>,
 ) -> Result<String, AuthError> {
-    if image.is_empty() || image.len() > 1024 * 1024 {
+    if image.is_empty() || image.len() > MAX_CAPTCHA_BYTES {
         return Err(AuthFailureReason::CaptchaFailed.into());
     }
     prompt(image)
         .filter(|value| is_plausible_captcha(value))
         .ok_or_else(|| AuthFailureReason::CaptchaFailed.into())
+}
+
+/// Transform SWU's CAS ticket before invoking the callback endpoint.
+///
+/// Digits: +5 mod 10; uppercase ASCII: +10 mod 26; lowercase ASCII: +15 mod 26;
+/// `-`, `:`, `/` and all other characters are preserved unchanged.
+pub fn transform_ticket(ticket: &str) -> String {
+    ticket
+        .chars()
+        .map(|ch| match ch {
+            '-' | ':' | '/' => ch,
+            '0'..='9' => char::from(b'0' + ((ch as u8 - b'0' + 5) % 10)),
+            'A'..='Z' => char::from(b'A' + ((ch as u8 - b'A' + 10) % 26)),
+            'a'..='z' => char::from(b'a' + ((ch as u8 - b'a' + 15) % 26)),
+            other => other,
+        })
+        .collect()
+}
+
+/// Classify explicit server-side login rejection without exposing raw HTML.
+pub fn validate_login_result_text(html: &str) -> Result<(), AuthError> {
+    if CREDENTIAL_REJECTION_MARKERS
+        .iter()
+        .any(|marker| html.contains(marker))
+    {
+        return Err(AuthError::from(AuthFailureReason::CredentialRejected));
+    }
+    if CAPTCHA_REJECTION_MARKERS
+        .iter()
+        .any(|marker| html.contains(marker))
+    {
+        return Err(AuthError::from(AuthFailureReason::CaptchaFailed));
+    }
+    Ok(())
+}
+
+/// Minimal host/path/Secure-scoped cookie store restricted to trusted SWU hosts.
+#[derive(Default)]
+pub struct SessionCookieJar {
+    cookies: Vec<StoredCookie>,
+}
+
+struct StoredCookie {
+    name: String,
+    value: String,
+    domain: String,
+    host_only: bool,
+    path: String,
+    secure: bool,
+}
+
+impl fmt::Debug for SessionCookieJar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionCookieJar").finish_non_exhaustive()
+    }
+}
+
+fn default_cookie_path(request_path: &str) -> String {
+    if !request_path.starts_with('/') {
+        return "/".to_owned();
+    }
+    match request_path.rfind('/') {
+        Some(0) | None => "/".to_owned(),
+        Some(pos) => request_path[..pos].to_owned(),
+    }
+}
+
+fn path_matches(request_path: &str, cookie_path: &str) -> bool {
+    if request_path == cookie_path || cookie_path == "/" {
+        return true;
+    }
+    if cookie_path.ends_with('/') {
+        request_path.starts_with(cookie_path)
+    } else {
+        request_path
+            .strip_prefix(cookie_path)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
+fn domain_matches(request_host: &str, cookie_domain: &str, host_only: bool) -> bool {
+    if request_host.eq_ignore_ascii_case(cookie_domain) {
+        return true;
+    }
+    if host_only {
+        return false;
+    }
+    request_host
+        .to_ascii_lowercase()
+        .strip_suffix(&format!(".{}", cookie_domain.to_ascii_lowercase()))
+        .is_some()
+}
+
+impl SessionCookieJar {
+    pub fn store_from_header(&mut self, request_url: &Url, header_value: &str) {
+        let Some(request_host) = request_url.host_str() else {
+            return;
+        };
+        let request_host_lower = request_host.to_ascii_lowercase();
+        let mut parts = header_value.split(';');
+        let Some(pair) = parts.next() else {
+            return;
+        };
+        let Some((raw_name, raw_value)) = pair.split_once('=') else {
+            return;
+        };
+        let name = raw_name.trim();
+        let value = raw_value.trim();
+        if name.is_empty() || name.bytes().any(|b| b <= 32 || b == 127) {
+            return;
+        }
+
+        let mut domain = request_host_lower.clone();
+        let mut host_only = true;
+        let mut path = default_cookie_path(request_url.path());
+        let mut secure = false;
+        let mut expired = false;
+
+        for attr in parts {
+            let trimmed = attr.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.eq_ignore_ascii_case("secure") {
+                secure = true;
+                continue;
+            }
+            let Some((k, v)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("path") && val.starts_with('/') {
+                path = val.to_owned();
+            } else if key.eq_ignore_ascii_case("domain") {
+                let candidate = val.trim_start_matches('.').to_ascii_lowercase();
+                // Restrict domain cookies strictly to exact trusted hosts or swu.edu.cn subdomains of the request host.
+                let allowed_scope =
+                    TRUSTED_SWU_HOSTS.contains(&candidate.as_str()) || candidate == "swu.edu.cn";
+                if allowed_scope && domain_matches(&request_host_lower, &candidate, false) {
+                    domain = candidate;
+                    host_only = false;
+                } else {
+                    return;
+                }
+            } else if key.eq_ignore_ascii_case("max-age")
+                && val.parse::<i64>().is_ok_and(|secs| secs <= 0)
+            {
+                expired = true;
+            }
+        }
+
+        self.cookies.retain(|c| {
+            !(c.name == name && c.domain.eq_ignore_ascii_case(&domain) && c.path == path)
+        });
+        if !expired {
+            self.cookies.push(StoredCookie {
+                name: name.to_owned(),
+                value: value.to_owned(),
+                domain,
+                host_only,
+                path,
+                secure,
+            });
+        }
+    }
+
+    pub fn cookie_header(&self, url: &Url) -> Option<String> {
+        let host = url.host_str()?;
+        let is_https = url.scheme() == "https";
+        let req_path = url.path();
+        let pairs: Vec<String> = self
+            .cookies
+            .iter()
+            .filter(|c| {
+                (!c.secure || is_https)
+                    && domain_matches(host, &c.domain, c.host_only)
+                    && path_matches(req_path, &c.path)
+            })
+            .map(|c| format!("{}={}", c.name, c.value))
+            .collect();
+        (!pairs.is_empty()).then(|| pairs.join("; "))
+    }
+}
+
+#[derive(Clone)]
+pub struct AuthHttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    pub form: Option<BTreeMap<String, String>>,
+    pub max_bytes: usize,
+}
+
+impl fmt::Debug for AuthHttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthHttpRequest")
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+pub struct AuthHttpResponse {
+    pub url: String,
+    pub status: u16,
+    pub location: Option<String>,
+    pub body: Vec<u8>,
+}
+
+impl fmt::Debug for AuthHttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthHttpResponse")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthSessionError {
+    Network,
+    ResponseTooLarge,
+}
+
+impl fmt::Display for AuthSessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Network => f.write_str("认证网络请求失败"),
+            Self::ResponseTooLarge => f.write_str("认证响应体积超出限制"),
+        }
+    }
+}
+
+impl std::error::Error for AuthSessionError {}
+
+pub trait AuthHttpSession {
+    fn execute(&mut self, request: AuthHttpRequest) -> Result<AuthHttpResponse, AuthSessionError>;
+}
+
+pub struct ReqwestAuthSession {
+    client: Client,
+    cookies: SessionCookieJar,
+}
+
+impl ReqwestAuthSession {
+    pub fn new(timeout: Duration) -> Result<Self, AuthError> {
+        if timeout.is_zero() {
+            return Err(AuthError::from(AuthFailureReason::NetworkError));
+        }
+        let client = Client::builder()
+            .https_only(true)
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+        Ok(Self {
+            client,
+            cookies: SessionCookieJar::default(),
+        })
+    }
+}
+
+impl AuthHttpSession for ReqwestAuthSession {
+    fn execute(&mut self, request: AuthHttpRequest) -> Result<AuthHttpResponse, AuthSessionError> {
+        let parsed_url = Url::parse(&request.url).map_err(|_| AuthSessionError::Network)?;
+        let mut builder = match request.method {
+            "GET" => self.client.get(parsed_url.clone()),
+            "POST" => self.client.post(parsed_url.clone()),
+            _ => return Err(AuthSessionError::Network),
+        };
+        if let Some(cookie_value) = self.cookies.cookie_header(&parsed_url)
+            && let Ok(mut hv) = HeaderValue::from_str(&cookie_value)
+        {
+            hv.set_sensitive(true);
+            builder = builder.header(COOKIE, hv);
+        }
+        if let Some(form) = &request.form {
+            builder = builder.form(form);
+        }
+        let response = builder.send().map_err(|_| AuthSessionError::Network)?;
+        let status = response.status().as_u16();
+        let response_url = response.url().as_str().to_owned();
+        for header in response.headers().get_all(SET_COOKIE) {
+            if let Ok(raw) = header.to_str() {
+                self.cookies.store_from_header(response.url(), raw);
+            }
+        }
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        if response
+            .content_length()
+            .is_some_and(|n| n > request.max_bytes as u64)
+        {
+            return Err(AuthSessionError::ResponseTooLarge);
+        }
+        let mut body = Vec::new();
+        response
+            .take(request.max_bytes as u64 + 1)
+            .read_to_end(&mut body)
+            .map_err(|_| AuthSessionError::Network)?;
+        if body.len() > request.max_bytes {
+            return Err(AuthSessionError::ResponseTooLarge);
+        }
+        Ok(AuthHttpResponse {
+            url: response_url,
+            status,
+            location,
+            body,
+        })
+    }
+}
+
+fn map_session_err(err: AuthSessionError) -> AuthError {
+    match err {
+        AuthSessionError::Network => AuthError::from(AuthFailureReason::NetworkError),
+        AuthSessionError::ResponseTooLarge => AuthError::from(AuthFailureReason::OAuthFlowChanged),
+    }
+}
+
+fn session_get(
+    session: &mut dyn AuthHttpSession,
+    url: &str,
+    max_bytes: usize,
+) -> Result<AuthHttpResponse, AuthError> {
+    session
+        .execute(AuthHttpRequest {
+            method: "GET",
+            url: url.to_owned(),
+            form: None,
+            max_bytes,
+        })
+        .map_err(map_session_err)
+}
+
+fn session_post(
+    session: &mut dyn AuthHttpSession,
+    url: &str,
+    form: BTreeMap<String, String>,
+) -> Result<AuthHttpResponse, AuthError> {
+    session
+        .execute(AuthHttpRequest {
+            method: "POST",
+            url: url.to_owned(),
+            form: Some(form),
+            max_bytes: MAX_AUTH_RESPONSE_BYTES,
+        })
+        .map_err(map_session_err)
+}
+
+fn ensure_http_ok(status: u16) -> Result<(), AuthError> {
+    if (200..=299).contains(&status) {
+        Ok(())
+    } else {
+        Err(AuthError::from(AuthFailureReason::NetworkError))
+    }
+}
+
+fn discover_login_flow(session: &mut dyn AuthHttpSession) -> Result<OAuthFlow, AuthError> {
+    validate_trusted_swu_url(
+        CAS_LOGIN_ENTRY_URL,
+        Some("of.swu.edu.cn"),
+        Some("/cas/oauth/login/SWU_CAS2_FEDERAL"),
+    )
+    .map_err(|e| AuthError::from(e.reason))?;
+
+    let resp = session_get(session, CAS_LOGIN_ENTRY_URL, MAX_AUTH_RESPONSE_BYTES)?;
+    if !(300..400).contains(&resp.status) {
+        ensure_http_ok(resp.status)?;
+    }
+    let authorize_url = resolve_trusted_redirect(
+        &resp.url,
+        resp.status,
+        resp.location.as_deref(),
+        Some("uaaap.swu.edu.cn"),
+        Some("/cas/oauth2.0/authorize"),
+    )
+    .map_err(|e| AuthError::from(e.reason))?;
+    let (state, cas_callback_url) =
+        validate_oauth_authorize_url(&authorize_url).map_err(|e| AuthError::from(e.reason))?;
+
+    let resp = session_get(session, &authorize_url, MAX_AUTH_RESPONSE_BYTES)?;
+    if !(300..400).contains(&resp.status) {
+        ensure_http_ok(resp.status)?;
+    }
+    let cas_login_url = resolve_trusted_redirect(
+        &resp.url,
+        resp.status,
+        resp.location.as_deref(),
+        Some("uaaap.swu.edu.cn"),
+        Some("/cas/login"),
+    )
+    .map_err(|e| AuthError::from(e.reason))?;
+    validate_cas_login_url(&cas_login_url, &authorize_url)
+        .map_err(|e| AuthError::from(e.reason))?;
+
+    let resp = session_get(session, &cas_login_url, MAX_AUTH_RESPONSE_BYTES)?;
+    if resp.status != 200 {
+        ensure_http_ok(resp.status)?;
+        return Err(AuthError::from(AuthFailureReason::OAuthFlowChanged));
+    }
+    let cas_html = String::from_utf8_lossy(&resp.body);
+    let federated_cas_login_url = discover_federated_cas_login_url(&cas_login_url, &cas_html)
+        .map_err(|e| AuthError::from(e.reason))?;
+
+    let idm_authorize_url = build_idm_authorize_url(&federated_cas_login_url);
+    validate_trusted_swu_url(
+        &idm_authorize_url,
+        Some("idm.swu.edu.cn"),
+        Some("/am/oauth2/authorize"),
+    )
+    .map_err(|e| AuthError::from(e.reason))?;
+    let resp = session_get(session, &idm_authorize_url, MAX_AUTH_RESPONSE_BYTES)?;
+    if !(300..400).contains(&resp.status) {
+        ensure_http_ok(resp.status)?;
+    }
+    let mut login_url =
+        resolve_legacy_idm_login_redirect(&resp.url, resp.status, resp.location.as_deref())
+            .map_err(|e| AuthError::from(e.reason))?;
+    validate_idm_login_url(&login_url, &idm_authorize_url)
+        .map_err(|e| AuthError::from(e.reason))?;
+
+    for _ in 0..3 {
+        let resp = session_get(session, &login_url, MAX_AUTH_RESPONSE_BYTES)?;
+        if !matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
+            ensure_http_ok(resp.status)?;
+            let login_html = String::from_utf8_lossy(&resp.body);
+            return parse_login_form(
+                &login_html,
+                &resp.url,
+                &state,
+                &cas_callback_url,
+                &idm_authorize_url,
+            )
+            .map_err(|e| AuthError::from(e.reason));
+        }
+        login_url =
+            resolve_legacy_idm_login_redirect(&resp.url, resp.status, resp.location.as_deref())
+                .map_err(|e| AuthError::from(e.reason))?;
+        validate_idm_login_url(&login_url, &idm_authorize_url)
+            .map_err(|e| AuthError::from(e.reason))?;
+    }
+    Err(AuthError::from(AuthFailureReason::OAuthFlowChanged))
+}
+
+fn follow_trusted_auth_redirects(
+    session: &mut dyn AuthHttpSession,
+    mut response: AuthHttpResponse,
+    max_redirects: usize,
+) -> Result<AuthHttpResponse, AuthError> {
+    for _ in 0..max_redirects {
+        if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+        match resolve_auth_chain_hop(&response.url, response.status, response.location.as_deref())
+            .map_err(|e| AuthError::from(e.reason))?
+        {
+            AuthRedirectTarget::FragmentTicket {
+                request_url,
+                raw_url,
+            } => {
+                response = session_get(session, &request_url, MAX_AUTH_RESPONSE_BYTES)?;
+                if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+                    response.url = raw_url;
+                }
+            }
+            AuthRedirectTarget::Url(target) => {
+                response = session_get(session, &target, MAX_AUTH_RESPONSE_BYTES)?;
+            }
+        }
+    }
+    Err(AuthError::from(AuthFailureReason::OAuthFlowChanged))
+}
+
+fn fetch_captcha(
+    session: &mut dyn AuthHttpSession,
+    captcha_url: &str,
+) -> Result<Vec<u8>, AuthError> {
+    let resp = session
+        .execute(AuthHttpRequest {
+            method: "GET",
+            url: captcha_url.to_owned(),
+            form: None,
+            max_bytes: MAX_CAPTCHA_BYTES,
+        })
+        .map_err(|err| match err {
+            AuthSessionError::Network => AuthError::from(AuthFailureReason::NetworkError),
+            AuthSessionError::ResponseTooLarge => AuthError::from(
+                OAuthDiscoveryError::flow(OAuthDiscoveryDetail::CaptchaUnavailable).reason,
+            ),
+        })?;
+    if (300..400).contains(&resp.status) {
+        return Err(AuthError::from(AuthFailureReason::OAuthFlowChanged));
+    }
+    if matches!(resp.status, 408 | 412 | 425 | 429 | 500..=599) {
+        return Err(AuthError::from(AuthFailureReason::NetworkError));
+    }
+    if resp.status != 200 {
+        return Err(AuthError::from(AuthFailureReason::OAuthFlowChanged));
+    }
+    if resp.body.len() > MAX_CAPTCHA_BYTES {
+        return Err(AuthError::from(AuthFailureReason::OAuthFlowChanged));
+    }
+    Ok(resp.body)
+}
+
+fn solve_captcha(
+    session: &mut dyn AuthHttpSession,
+    captcha_url: &str,
+    captcha: &dyn CaptchaProvider,
+    sleep: &mut impl FnMut(Duration),
+) -> Result<String, AuthError> {
+    let max_attempts = if captcha.retry_on_implausible() { 3 } else { 1 };
+    for attempt in 1..=max_attempts {
+        match fetch_captcha(session, captcha_url) {
+            Ok(image) => {
+                if image.is_empty() {
+                    if !captcha.retry_on_implausible() || attempt >= max_attempts {
+                        return Err(AuthError::from(AuthFailureReason::CaptchaFailed));
+                    }
+                } else {
+                    match captcha.solve(&image) {
+                        Ok(Some(answer)) if is_plausible_captcha(&answer) => return Ok(answer),
+                        Ok(_) | Err(_) => {
+                            if !captcha.retry_on_implausible() || attempt >= max_attempts {
+                                return Err(AuthError::from(AuthFailureReason::CaptchaFailed));
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) if err.reason == AuthFailureReason::NetworkError => {
+                if !captcha.retry_on_implausible() || attempt >= max_attempts {
+                    return Err(err);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+        if attempt < max_attempts {
+            sleep(Duration::from_millis(500));
+        }
+    }
+    Err(AuthError::from(AuthFailureReason::CaptchaFailed))
+}
+
+fn submit_identity_selection_if_needed(
+    session: &mut dyn AuthHttpSession,
+    response: AuthHttpResponse,
+    login_url: &str,
+    goto_value: &str,
+) -> Result<AuthHttpResponse, AuthError> {
+    if extract_ticket_from_url(&response.url).is_some() {
+        return Ok(response);
+    }
+    let html = String::from_utf8_lossy(&response.body);
+    let Some(identity_code) = choose_identity_code(&html) else {
+        return Ok(response);
+    };
+    let parsed_login =
+        validate_trusted_swu_url(login_url, Some("idm.swu.edu.cn"), Some("/am/UI/Login"))
+            .map_err(|e| AuthError::from(e.reason))?;
+    if parsed_login.query().is_some() {
+        return Err(AuthError::from(AuthFailureReason::OAuthFlowChanged));
+    }
+    let form = identity_selection_data(&html, &identity_code, goto_value)
+        .map_err(|e| AuthError::from(e.reason))?;
+    session_post(session, login_url, form)
+}
+
+/// Authenticate using an injectable HTTP session (used by production and offline tests).
+pub fn authenticate_token_with_session(
+    session: &mut dyn AuthHttpSession,
+    username: &str,
+    password: &str,
+    captcha: &dyn CaptchaProvider,
+    max_login_attempts: usize,
+    mut sleep: impl FnMut(Duration),
+) -> Result<String, AuthError> {
+    if max_login_attempts < 1 {
+        return Err(AuthError::from(AuthFailureReason::CaptchaFailed));
+    }
+
+    // Step 1: Discover OAuth state, callback, and login form from trusted HTTPS responses.
+    let flow = discover_login_flow(session)?;
+
+    // Step 2: Encrypt credentials with SWU legacy DES.
+    let (encrypted_username, encrypted_password) =
+        des_encrypt_pair(username, password, &flow.code_random);
+
+    // Steps 3-4: Fetch captcha and submit login form; retry only on explicit server captcha reject.
+    let mut final_login_response: Option<AuthHttpResponse> = None;
+    for attempt in 1..=max_login_attempts {
+        let code = solve_captcha(session, &flow.captcha_url, captcha, &mut sleep)?;
+        let form_data =
+            build_login_form_data(&flow, &encrypted_username, &encrypted_password, &code);
+        let resp = session_post(session, &flow.form_action, form_data)?;
+        let resp = follow_trusted_auth_redirects(session, resp, 8)?;
+        validate_idm_login_response(resp.status, &resp.url)
+            .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+        let body_text = String::from_utf8_lossy(&resp.body);
+        match validate_login_result_text(&body_text) {
+            Ok(()) => {
+                final_login_response = Some(resp);
+                break;
+            }
+            Err(err)
+                if err.reason == AuthFailureReason::CaptchaFailed
+                    && attempt < max_login_attempts =>
+            {
+                sleep(Duration::from_secs(1));
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    let response =
+        final_login_response.ok_or_else(|| AuthError::from(AuthFailureReason::CaptchaFailed))?;
+
+    // Step 5: Handle optional multi-identity selection page.
+    let response = submit_identity_selection_if_needed(
+        session,
+        response,
+        &flow.form_action,
+        flow.goto_value(),
+    )?;
+    let response = follow_trusted_auth_redirects(session, response, 8)?;
+    validate_idm_login_response(response.status, &response.url)
+        .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+
+    // Step 6: Extract and transform CAS ticket.
+    let ticket_st = extract_ticket_from_url(&response.url)
+        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
+    let ticket_cd = transform_ticket(&ticket_st);
+
+    // Step 7a: Visit discovered CAS callback URL.
+    let callback_url =
+        build_cas_callback_url(&flow, &ticket_cd).map_err(|e| AuthError::from(e.reason))?;
+    let response = session_get(session, &callback_url, MAX_AUTH_RESPONSE_BYTES)?;
+    let response = follow_trusted_auth_redirects(session, response, 8)?;
+    validate_cas_callback_response(response.status, &response.url)
+        .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+
+    // Step 7b: Extract final token ticket.
+    let token_st = extract_ticket_from_url(&response.url)
+        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
+
+    // Step 7c: Exchange ticket for fighter-auth-token.
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("token", &token_st)
+        .append_pair("remember", "true")
+        .finish();
+    let exchange_url = format!("{TOKEN_EXCHANGE_URL}?{query}");
+    let response = session_get(session, &exchange_url, MAX_AUTH_RESPONSE_BYTES)?;
+    if (300..400).contains(&response.status) {
+        return Err(AuthError::from(AuthFailureReason::TokenExchangeFailed));
+    }
+    ensure_http_ok(response.status)?;
+    let payload: Value = serde_json::from_slice(&response.body)
+        .map_err(|_| AuthError::from(AuthFailureReason::TokenExchangeFailed))?;
+    let token = payload
+        .as_object()
+        .and_then(|obj| obj.get("data"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AuthError::from(AuthFailureReason::TokenExchangeFailed))?;
+    Ok(token.to_owned())
+}
+
+/// Execute the full SWU unified-identity HTTPS authentication flow and return a bearer token.
+pub fn authenticate_token(
+    username: &str,
+    password: &str,
+    timeout: Duration,
+    captcha: &dyn CaptchaProvider,
+) -> Result<String, AuthError> {
+    let mut session = ReqwestAuthSession::new(timeout)?;
+    authenticate_token_with_session(&mut session, username, password, captcha, 3, |delay| {
+        std::thread::sleep(delay);
+    })
 }

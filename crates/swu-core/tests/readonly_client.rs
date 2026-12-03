@@ -116,7 +116,7 @@ mod loopback {
             "x".repeat(2 * 1024 * 1024)
         );
         for (r, expected) in [
-            (redirect.into(), ClientError::Http),
+            (redirect.into(), ClientError::HttpStatus(302)),
             (oversized, ClientError::ResponseTooLarge),
             (
                 "HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n".into(),
@@ -147,7 +147,7 @@ mod loopback {
         )
         .unwrap();
         let err = client.get_student_profile().err().unwrap();
-        assert_eq!(err, ClientError::Transport);
+        assert_eq!(err, ClientError::Timeout);
         assert!(!format!("{err} {err:?}").contains("sentinel-timeout"));
     }
     #[test]
@@ -173,7 +173,7 @@ mod loopback {
         let (client, server) = serve(vec![json("{}"), json(r#"{"data":{"records":[]}}"#)]);
         assert_eq!(
             client.get_dormitory_info().err().unwrap(),
-            ClientError::Schema
+            ClientError::DormitorySchema
         );
         assert!(client.get_transition().unwrap().is_none());
         let reqs = server.join().unwrap();
