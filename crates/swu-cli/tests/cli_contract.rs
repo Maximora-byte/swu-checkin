@@ -55,15 +55,19 @@ fn version_and_legacy_flag_safety() {
 }
 
 #[test]
-fn unimplemented_admin_exits_before_reading_credentials() {
-    exact(
-        cli(&["admin", "set-credentials", "--sync-notify"])
-            .output()
-            .unwrap(),
-        1,
-        "",
-        "此命令尚未启用。\n",
-    );
+fn admin_rejects_noninteractive_or_unprivileged_use() {
+    let result = cli(&["admin", "set-credentials"]).output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    let error = String::from_utf8(result.stderr).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(matches!(
+            error.trim_end(),
+            "请使用 sudo 运行此命令。" | "请在交互终端输入凭据。"
+        ));
+    } else {
+        assert_eq!(error.trim_end(), "此管理命令仅支持 Linux。");
+    }
 }
 
 #[test]

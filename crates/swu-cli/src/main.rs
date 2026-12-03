@@ -1,3 +1,4 @@
+mod admin;
 mod args;
 mod commands_readonly;
 #[cfg(feature = "contract-offline")]
@@ -111,7 +112,9 @@ fn run() -> i32 {
         Some(Operation::Doctor(_)) => commands_readonly::inspect(ReadOperation::Doctor),
         Some(Operation::ImportToken { stdin, .. }) => commands_readonly::import_token(stdin),
         Some(Operation::ClearToken(_)) => commands_readonly::clear_token(),
-        Some(Operation::Admin { .. }) => inactive(),
+        Some(Operation::Admin {
+            command: args::AdminOperation::SetCredentials { sync_notify },
+        }) => admin::set_credentials(sync_notify),
     }
 }
 

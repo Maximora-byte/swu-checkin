@@ -64,14 +64,25 @@ pub(crate) fn inspect(operation: ReadOperation) -> i32 {
     inspect_session(operation, CheckinService::new(), &user, token)
 }
 
-fn inspect_session(operation: ReadOperation, service: CheckinService, user: &str, token: Option<String>) -> i32 {
+fn inspect_session(
+    operation: ReadOperation,
+    service: CheckinService,
+    user: &str,
+    token: Option<String>,
+) -> i32 {
     // Keep the service's token cache in memory for reads: a failed validation
     // must not overwrite or delete the cache loaded above.
-    let credentials=token.is_some();
-    let service=service.with_auth_token(token).with_diagnostic(|msg|eprintln!("{msg}"));
+    let credentials = token.is_some();
+    let service = service
+        .with_auth_token(token)
+        .with_diagnostic(|msg| eprintln!("{msg}"));
     let ReadOperation::Probe { json } = operation else {
-        let report=service.diagnose(user,"",false,false);
-        return print_diagnostics(&report,credentials,matches!(operation, ReadOperation::Setup));
+        let report = service.diagnose(user, "", false, false);
+        return print_diagnostics(
+            &report,
+            credentials,
+            matches!(operation, ReadOperation::Setup),
+        );
     };
     let result = service.run_probe(user, "");
     if json {
@@ -148,7 +159,7 @@ pub(crate) fn import_token(from_stdin: bool) -> i32 {
         return 1;
     };
     let service = CheckinService::new().with_token_store(Arc::new(store));
-    validate_and_save(&service,&user,&token)
+    validate_and_save(&service, &user, &token)
 }
 
 fn validate_and_save(service: &CheckinService, user: &str, token: &str) -> i32 {
@@ -189,54 +200,85 @@ pub(crate) fn clear_token() -> i32 {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use swu_core::api_models::{StudentProfile,DormitoryInfo,JsonId,LeaveRecords,Transition};
-    use swu_core::client::{SwuApiClient,ClientError};
+    use swu_core::api_models::{DormitoryInfo, JsonId, LeaveRecords, StudentProfile, Transition};
+    use swu_core::client::{ClientError, SwuApiClient};
 
     struct Fixture(Arc<AtomicUsize>);
     impl SwuApiClient for Fixture {
-        fn get_student_profile(&self) -> Result<StudentProfile,ClientError> {
-            Ok(StudentProfile{student_id:"fixture".into()})
+        fn get_student_profile(&self) -> Result<StudentProfile, ClientError> {
+            Ok(StudentProfile {
+                student_id: "fixture".into(),
+            })
         }
-        fn get_leave_record_set(&self)->Result<LeaveRecords,ClientError> {
-            self.0.fetch_add(1,Ordering::Relaxed);
+        fn get_leave_record_set(&self) -> Result<LeaveRecords, ClientError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
             Ok(LeaveRecords::default())
         }
-        fn get_transition(&self)->Result<Option<Transition>,ClientError> {
-            self.0.fetch_add(1,Ordering::Relaxed);
+        fn get_transition(&self) -> Result<Option<Transition>, ClientError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
             Ok(None)
         }
-        fn get_dormitory_info(&self)->Result<DormitoryInfo,ClientError> {
-            self.0.fetch_add(1,Ordering::Relaxed);
-            Ok(DormitoryInfo{latitude:0.,longitude:0.,building:"fixture".into(),room:"fixture".into()})
+        fn get_dormitory_info(&self) -> Result<DormitoryInfo, ClientError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(DormitoryInfo {
+                latitude: 0.,
+                longitude: 0.,
+                building: "fixture".into(),
+                room: "fixture".into(),
+            })
         }
-        fn submit_checkin_form(&self,_:&JsonId,_:&serde_json::Value)->Result<serde_json::Value,ClientError> {
+        fn submit_checkin_form(
+            &self,
+            _: &JsonId,
+            _: &serde_json::Value,
+        ) -> Result<serde_json::Value, ClientError> {
             panic!("read-only command attempted a submission")
         }
     }
     fn service(reads: Arc<AtomicUsize>) -> CheckinService {
-        CheckinService::new().with_client_factory(move|_,_| Ok(Box::new(Fixture(reads.clone()))))
+        CheckinService::new().with_client_factory(move |_, _| Ok(Box::new(Fixture(reads.clone()))))
     }
 
     #[test]
     fn every_inspection_requires_a_matching_server_identity_before_business_reads() {
-        for op in [ReadOperation::Setup, ReadOperation::Doctor, ReadOperation::Probe{json:true}] {
-            let reads=Arc::new(AtomicUsize::new(0));
-            assert_eq!(inspect_session(op,service(reads.clone()),"other",Some("synthetic".into())),1);
-            assert_eq!(reads.load(Ordering::Relaxed),0);
-            assert_eq!(inspect_session(op,service(reads.clone()),"fixture",Some("synthetic".into())),0);
-            assert!(reads.load(Ordering::Relaxed)>0);
+        for op in [
+            ReadOperation::Setup,
+            ReadOperation::Doctor,
+            ReadOperation::Probe { json: true },
+        ] {
+            let reads = Arc::new(AtomicUsize::new(0));
+            assert_eq!(
+                inspect_session(
+                    op,
+                    service(reads.clone()),
+                    "other",
+                    Some("synthetic".into())
+                ),
+                1
+            );
+            assert_eq!(reads.load(Ordering::Relaxed), 0);
+            assert_eq!(
+                inspect_session(
+                    op,
+                    service(reads.clone()),
+                    "fixture",
+                    Some("synthetic".into())
+                ),
+                0
+            );
+            assert!(reads.load(Ordering::Relaxed) > 0);
         }
     }
 
     #[test]
     fn only_an_owner_verified_import_reaches_protected_storage() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Arc::new(FileTokenStore::new(dir.path().join("cache")));
-        let service=service(Arc::new(AtomicUsize::new(0))).with_token_store(store.clone());
-        assert_eq!(validate_and_save(&service,"other","synthetic"),1);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(FileTokenStore::new(dir.path().join("cache")));
+        let service = service(Arc::new(AtomicUsize::new(0))).with_token_store(store.clone());
+        assert_eq!(validate_and_save(&service, "other", "synthetic"), 1);
         assert!(!store.path().exists());
-        assert_eq!(validate_and_save(&service,"fixture","synthetic"),0);
-        assert_eq!(store.get("fixture").unwrap().unwrap().student_id,"fixture");
+        assert_eq!(validate_and_save(&service, "fixture", "synthetic"), 0);
+        assert_eq!(store.get("fixture").unwrap().unwrap().student_id, "fixture");
         assert!(store.get("other").unwrap().is_none());
     }
 }

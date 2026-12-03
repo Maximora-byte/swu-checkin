@@ -14,10 +14,13 @@ fn python() -> Command {
 fn isolated(cmd: &mut Command, lock: &Path) {
     cmd.current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("SWU") { cmd.env_remove(key); }
+        if key.to_string_lossy().starts_with("SWU") {
+            cmd.env_remove(key);
+        }
     }
     cmd.env("SWUDK_LOCK_FILE", lock)
-        .env("PYTHONUTF8","1").env("PYTHONIOENCODING","utf-8")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
         .stdin(std::process::Stdio::null());
 }
 
@@ -35,18 +38,30 @@ sys.exit(subprocess.call([str(entry), "run", "--json"]))
 "#]).output().unwrap();
     assert!(result.status.success());
     assert!(result.stdout.is_empty());
-    assert_eq!(String::from_utf8(result.stderr).unwrap().lines().collect::<Vec<_>>(),
-               ["已有签到任务正在运行，本次跳过。"]);
+    assert_eq!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["已有签到任务正在运行，本次跳过。"]
+    );
     drop(held);
     let mut py = python();
     isolated(&mut py, &path);
-    let result = py.args(["-c",r#"
+    let result = py
+        .args([
+            "-c",
+            r#"
 import os, pathlib, subprocess, sys
 from swu_checkin.runtime_lock import RuntimeLock
 with RuntimeLock(pathlib.Path(os.environ["SWUDK_LOCK_FILE"])):
     p = subprocess.run([sys.argv[1],"run","--json"], stdin=subprocess.DEVNULL, capture_output=True)
 assert p.returncode == 0 and p.stdout == b""
 assert p.stderr.decode("utf-8").splitlines() == ["已有签到任务正在运行，本次跳过。"]
-"#,env!("CARGO_BIN_EXE_swu-checkin")]).output().unwrap();
+"#,
+            env!("CARGO_BIN_EXE_swu-checkin"),
+        ])
+        .output()
+        .unwrap();
     assert!(result.status.success(), "foreign-lock CLI contract failed");
 }
