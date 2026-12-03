@@ -302,6 +302,7 @@ jobs:
         run: |
           cargo deny --frozen check licenses bans sources
           .venv/bin/python scripts/ci/check_slint_boundary.py
+          .venv/bin/python scripts/ci/check_ocr_boundary.py
       - name: Check the minimum supported Rust version
         if: runner.os == 'Linux'
         run: cargo +1.89.0 check --locked --workspace
