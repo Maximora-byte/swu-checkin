@@ -71,6 +71,5 @@ pub fn write_linux_credentials_env(
         Err(_) => return Err(PlatformError),
     }
     tmp.persist(path).map_err(|_| PlatformError)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|_| PlatformError)?;
     Ok(())
 }

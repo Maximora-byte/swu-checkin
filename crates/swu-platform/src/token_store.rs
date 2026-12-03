@@ -272,12 +272,6 @@ impl FileTokenStore {
         tmp.write_all(&protected).map_err(|_| TokenStoreError)?;
         tmp.as_file().sync_all().map_err(|_| TokenStoreError)?;
         tmp.persist(&self.path).map_err(|_| TokenStoreError)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600))
-                .map_err(|_| TokenStoreError)?;
-        }
         Ok(())
     }
 }
