@@ -1205,6 +1205,15 @@ version = "2.4.1"
 [[package]]
 name = "swu-platform"
 version = "2.4.1"
+dependencies = [
+ "chrono",
+ "libc",
+ "serde",
+ "serde_json",
+ "swu-core",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "syn"
