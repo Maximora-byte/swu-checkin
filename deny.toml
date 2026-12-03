@@ -4,6 +4,13 @@ all-features = true
 [advisories]
 db-urls = ["https://github.com/RustSec/advisory-db"]
 yanked = "deny"
+# M1 interop: the public leave/service clock APIs expose chrono types, and
+# state timestamps round-trip through Python (including historical Shanghai
+# offsets). Replace both APIs and revalidate stored data together after M1.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono; retained for the public clock and persisted timestamp contracts during M1." },
+    { id = "RUSTSEC-2026-0555", reason = "Unmaintained chrono-tz; Shanghai timezone behavior must migrate with the public chrono APIs." },
+]
 
 [sources]
 unknown-registry = "deny"

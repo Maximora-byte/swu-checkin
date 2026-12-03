@@ -280,6 +280,7 @@ jobs:
           curl --fail --location --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$release.tar.gz" -o "$tarball"
           echo "9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf  $tarball" | sha256sum --check
           tar -xzf "$tarball" -C "$HOME/.cargo/bin" --strip-components=1 "$release/cargo-deny"
+          cargo deny --locked fetch db
       - name: Switch Cargo and uv to offline mode
         run: |
           echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
@@ -299,10 +300,10 @@ jobs:
           cargo test --locked -p swu-cli --features contract-offline --all-targets
           cargo build --locked -p swu-cli --features contract-offline
           uv run --locked python scripts/contract/diff_cli.py --py-cmd "uv run --locked python -m swu_checkin.cli" --rs-cmd "${{ runner.os == 'Windows' && 'target/debug/swu-checkin.exe' || 'target/debug/swu-checkin' }}"
-      - name: Check licenses, bans, sources and desktop dependency boundaries
+      - name: Check advisories, licenses, bans, sources and dependency boundaries
         if: runner.os == 'Linux'
         run: |
-          cargo deny --frozen check licenses bans sources
+          cargo deny --frozen check
           .venv/bin/python scripts/ci/check_slint_boundary.py
       - name: Check the minimum supported Rust version
         if: runner.os == 'Linux'
