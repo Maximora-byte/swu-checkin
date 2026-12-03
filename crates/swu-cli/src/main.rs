@@ -1,8 +1,10 @@
 mod admin;
 mod args;
+mod commands_online;
 mod commands_readonly;
 #[cfg(feature = "contract-offline")]
 mod contract_offline;
+mod interactive;
 mod offline;
 
 use args::{Channel, Cli, Operation};
@@ -13,11 +15,6 @@ use std::path::Path;
 use std::process::ExitCode;
 use swu_platform::{lock::RuntimeLock, paths::default_lock_path};
 
-fn inactive() -> i32 {
-    eprintln!("此命令尚未启用。");
-    1
-}
-
 fn execute(probe: bool, json: bool) -> i32 {
     #[cfg(feature = "contract-offline")]
     if std::env::var_os("SWU_CONTRACT_URL").is_some() {
@@ -26,7 +23,7 @@ fn execute(probe: bool, json: bool) -> i32 {
     if probe {
         commands_readonly::inspect(ReadOperation::Probe { json })
     } else {
-        inactive()
+        commands_online::run_formal(json)
     }
 }
 

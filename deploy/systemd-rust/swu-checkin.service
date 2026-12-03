@@ -1,0 +1,39 @@
+[Unit]
+Description=SWU dormitory check-in
+Documentation=https://github.com/Maximora-byte/swu-checkin
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/swu-checkin/credentials.env
+
+[Service]
+Type=oneshot
+User=swu-checkin
+Group=swu-checkin
+WorkingDirectory=/opt/swu-checkin-rust
+EnvironmentFile=/etc/swu-checkin/credentials.env
+Environment=TZ=Asia/Shanghai
+Environment=SWUDK_MAX_ATTEMPTS=3
+Environment=SWUDK_RETRY_DELAY=8
+Environment=SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json
+Environment=SWUDK_LOCK_FILE=/var/lib/swu-checkin/checkin.lock
+ExecStart=/opt/swu-checkin-rust/bin/swu-checkin run
+StateDirectory=swu-checkin
+StateDirectoryMode=0770
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

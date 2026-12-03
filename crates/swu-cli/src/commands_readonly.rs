@@ -1,55 +1,15 @@
-//! Read-only checks use an existing user-authorized session. The authenticated
-//! profile must match the requested student before any subsequent reads.
+//! Read-only checks use an existing user-authorized session or explicit credentials.
+//! The authenticated profile must match the requested student before any subsequent reads.
 
-use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::io::{self, BufRead, Read};
 use std::{env, sync::Arc};
 
 use swu_core::service::{CheckinService, DoctorReport, ImportTokenError, TokenStore};
 use swu_core::status::CheckinStatus;
 use swu_platform::token_store::FileTokenStore;
 
-fn username() -> String {
-    let value = env::var("SWUDK_USERNAME").unwrap_or_default();
-    if !value.trim().is_empty() {
-        return value.trim().to_owned();
-    }
-    if !io::stdin().is_terminal() {
-        return String::new();
-    }
-    eprint!("校园网账号：");
-    let _ = io::stderr().flush();
-    let mut line = String::new();
-    if io::stdin().read_line(&mut line).is_err() {
-        return String::new();
-    }
-    line.trim().to_owned()
-}
-
-fn hidden_token() -> Option<String> {
-    io::stdin()
-        .is_terminal()
-        .then(|| rpassword::prompt_password("已有认证令牌（输入不显示）：").ok())
-        .flatten()
-        .filter(|token| !token.is_empty())
-}
-
-fn session_token(user: &str) -> Option<String> {
-    if user.is_empty() {
-        return None;
-    }
-    if let Ok(token) = env::var("SWUDK_AUTH_TOKEN")
-        && !token.is_empty()
-    {
-        return Some(token);
-    }
-    if let Ok(store) = FileTokenStore::default_location()
-        && let Ok(Some(record)) = store.get(user)
-        && record.student_id == user
-    {
-        return Some(record.token);
-    }
-    hidden_token()
-}
+use crate::commands_online;
+use crate::interactive;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReadOperation {
@@ -59,11 +19,86 @@ pub(crate) enum ReadOperation {
 }
 
 pub(crate) fn inspect(operation: ReadOperation) -> i32 {
-    let user = username();
-    let token = session_token(&user);
-    inspect_session(operation, CheckinService::new(), &user, token)
+    match operation {
+        ReadOperation::Probe { json } => {
+            let creds = interactive::read_credentials(json, true);
+            let token_store = FileTokenStore::default_location()
+                .ok()
+                .map(|store| Arc::new(store) as Arc<dyn TokenStore>);
+            let service = commands_online::build_online_service(
+                json,
+                commands_online::default_captcha_provider(),
+                commands_online::default_history_path(),
+                token_store,
+                creds.auth_token,
+                false,
+            );
+            let result = service.run_probe(&creds.username, &creds.password);
+            if json {
+                println!("{}", result.to_json_compact());
+            } else {
+                println!("[{}] {}", result.code, result.message);
+            }
+            i32::from(
+                !CheckinStatus::from_code(result.code)
+                    .is_some_and(CheckinStatus::is_successful_probe),
+            )
+        }
+        ReadOperation::Doctor => {
+            let creds = interactive::read_credentials(false, true);
+            let credentials = !creds.username.is_empty()
+                && (!creds.password.is_empty()
+                    || creds.auth_token.is_some()
+                    || creds.cached_token.is_some());
+            if !credentials {
+                let report = DoctorReport {
+                    authentication: false,
+                    leave_policy: false,
+                    student_profile: false,
+                    dormitory_schema: false,
+                    checkin_api: false,
+                };
+                return print_diagnostics(&report, false, false);
+            }
+            let effective_token = creds.auth_token.or_else(|| {
+                creds
+                    .password
+                    .is_empty()
+                    .then_some(creds.cached_token)
+                    .flatten()
+            });
+            let service = commands_online::build_online_service(
+                false,
+                commands_online::default_captcha_provider(),
+                commands_online::default_history_path(),
+                None,
+                effective_token,
+                false,
+            );
+            let report = service.diagnose(&creds.username, &creds.password, false, false);
+            print_diagnostics(&report, true, false)
+        }
+        ReadOperation::Setup => {
+            let creds = interactive::read_credentials(false, false);
+            if creds.username.is_empty() || creds.password.is_empty() {
+                println!("配置验证失败：账号和密码不能为空");
+                return 1;
+            }
+            let service = commands_online::build_online_service(
+                false,
+                commands_online::default_captcha_provider(),
+                commands_online::default_history_path(),
+                None,
+                None,
+                false,
+            );
+            let report = service.diagnose(&creds.username, &creds.password, false, false);
+            print_diagnostics(&report, true, true)
+        }
+    }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn inspect_session(
     operation: ReadOperation,
     service: CheckinService,
@@ -73,9 +108,14 @@ fn inspect_session(
     // Keep the service's token cache in memory for reads: a failed validation
     // must not overwrite or delete the cache loaded above.
     let credentials = token.is_some();
-    let service = service
-        .with_auth_token(token)
-        .with_diagnostic(|msg| eprintln!("{msg}"));
+    let json_output = matches!(operation, ReadOperation::Probe { json: true });
+    let service = service.with_auth_token(token).with_diagnostic(move |msg| {
+        if json_output {
+            eprintln!("{msg}");
+        } else {
+            println!("{msg}");
+        }
+    });
     let ReadOperation::Probe { json } = operation else {
         let report = service.diagnose(user, "", false, false);
         return print_diagnostics(
@@ -109,6 +149,7 @@ fn print_diagnostics(report: &DoctorReport, credentials: bool, setup: bool) -> i
     if setup {
         if passed {
             println!("配置验证成功；本版本不会保存密码或创建明文凭据文件。");
+            println!("自动化运行请使用受限权限的环境文件或 Secret，本地运行可继续交互输入。");
         } else {
             println!("配置验证失败；未保存任何凭据。");
         }
@@ -127,7 +168,7 @@ pub(crate) fn import_token(from_stdin: bool) -> i32 {
             .trim()
             .to_owned()
     } else {
-        username()
+        interactive::read_username(false)
     };
     if user.is_empty() {
         if from_stdin {
@@ -148,7 +189,7 @@ pub(crate) fn import_token(from_stdin: bool) -> i32 {
             }
         }
     } else {
-        hidden_token()
+        interactive::prompt_hidden("认证令牌（输入不显示）：")
     };
     let Some(token) = token.filter(|s| !s.is_empty()) else {
         eprintln!("认证令牌导入失败：认证令牌不能为空");
@@ -180,7 +221,7 @@ fn validate_and_save(service: &CheckinService, user: &str, token: &str) -> i32 {
 }
 
 pub(crate) fn clear_token() -> i32 {
-    let user = username();
+    let user = interactive::read_username(false);
     if user.is_empty() {
         eprintln!("清除本地认证令牌缓存失败：账号不能为空");
         return 1;

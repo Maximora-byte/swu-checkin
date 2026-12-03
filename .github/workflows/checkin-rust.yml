@@ -1,0 +1,404 @@
+name: 自动签到 (Rust 灰度)
+
+permissions:
+  contents: read
+
+# 灰度迁移期与现有 checkin.yml 并存：
+# 待阶段 2 集成 OCR 并完成灰度验收后，再取消下方 schedule 注释并禁用 checkin.yml。
+
+on:
+  # schedule:
+  #   - cron: '10 13 * * *'
+  #   - cron: '29 13 * * *'
+  #   - cron: '45 13 * * *'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag（留空则使用仓库变量 SWU_RUST_CLI_TAG）"
+        required: false
+        default: ""
+        type: string
+      artifact_run_id:
+        description: "Workflow run ID（仅在未配置 release_tag 时从 artifact 下载）"
+        required: false
+        default: ""
+        type: string
+      variant:
+        description: "发行包类型"
+        required: false
+        default: "no-ocr"
+        type: choice
+        options:
+          - no-ocr
+          - with-ocr
+
+jobs:
+  checkin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Shanghai
+    strategy:
+      # 多账号并行执行，失败不影响其他账号
+      fail-fast: false
+      matrix:
+        account:
+          - name: "账号1"
+            username_secret: SWU_USERNAME
+            password_secret: SWU_PASSWORD
+            token_secret: SWU_TOKEN
+          # 如需添加更多账号，取消下面的注释并配置对应的 Secrets
+          # - name: "账号2"
+          #   username_secret: SWU_USERNAME_2
+          #   password_secret: SWU_PASSWORD_2
+          #   token_secret: SWU_TOKEN_2
+          # - name: "账号3"
+          #   username_secret: SWU_USERNAME_3
+          #   password_secret: SWU_PASSWORD_3
+          #   token_secret: SWU_TOKEN_3
+
+    name: 签到 (Rust) - ${{ matrix.account.name }}
+
+    steps:
+      - name: 下载并校验 Rust CLI 发行包
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          VAR_RELEASE_TAG: ${{ vars.SWU_RUST_CLI_TAG }}
+          INPUT_RUN_ID: ${{ inputs.artifact_run_id }}
+          VAR_RUN_ID: ${{ vars.SWU_RUST_CLI_RUN_ID }}
+          CLI_VARIANT: ${{ inputs.variant || 'no-ocr' }}
+        run: |
+          release_tag="${INPUT_RELEASE_TAG:-${VAR_RELEASE_TAG:-}}"
+          run_id="${INPUT_RUN_ID:-${VAR_RUN_ID:-}}"
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|aarch64) ;;
+            *) echo "不支持的 Runner 架构: $arch" >&2; exit 1 ;;
+          esac
+
+          dist_dir="$RUNNER_TEMP/swu-cli-dist"
+          install_dir="$RUNNER_TEMP/swu-cli"
+          rm -rf -- "$dist_dir" "$install_dir"
+          mkdir -p "$dist_dir" "$install_dir"
+
+          if [[ -n "$release_tag" ]]; then
+            gh release download "$release_tag" \
+              --repo "$GH_REPO" \
+              --pattern "swu-checkin-*-linux-${arch}-${CLI_VARIANT}.tar.gz" \
+              --pattern "SHA256SUMS.txt" \
+              --dir "$dist_dir"
+          elif [[ -n "$run_id" ]]; then
+            gh run download "$run_id" \
+              --repo "$GH_REPO" \
+              --name "rust-cli-linux-${arch}-${CLI_VARIANT}" \
+              --dir "$dist_dir"
+          else
+            echo "请通过 inputs.release_tag / vars.SWU_RUST_CLI_TAG 或 inputs.artifact_run_id / vars.SWU_RUST_CLI_RUN_ID 指定要验证的 Rust CLI 版本。" >&2
+            exit 1
+          fi
+
+          cd "$dist_dir"
+          if [[ ! -f SHA256SUMS.txt ]]; then
+            echo "缺少 SHA256SUMS.txt 校验清单，拒绝解压。" >&2
+            exit 1
+          fi
+          mapfile -t tarballs < <(find . -maxdepth 1 -type f -name "swu-checkin-*-linux-${arch}-${CLI_VARIANT}.tar.gz" -printf '%f\n')
+          if [[ "${#tarballs[@]}" -ne 1 ]]; then
+            echo "期望恰好 1 个目标压缩包，实际发现 ${#tarballs[@]} 个。" >&2
+            exit 1
+          fi
+          tarball="${tarballs[0]}"
+
+          awk -v target="$tarball" '$2 == target && $1 ~ /^[0-9a-f]{64}$/ { print $1 "  " $2 }' SHA256SUMS.txt > tarball.sha256
+          if [[ "$(wc -l < tarball.sha256)" -ne 1 ]]; then
+            echo "SHA256SUMS.txt 中未唯一匹配 ${tarball}，拒绝解压。" >&2
+            exit 1
+          fi
+          sha256sum -c tarball.sha256
+
+          tar -xzf "$tarball" -C "$install_dir"
+          (cd "$install_dir" && sha256sum -c SHA256SUMS.txt)
+          chmod 0755 "$install_dir/bin/swu-checkin"
+          echo "SWU_CLI_BIN=$install_dir/bin/swu-checkin" >> "$GITHUB_ENV"
+
+      - name: 执行签到
+        id: checkin
+        env:
+          SWUDK_USERNAME: ${{ secrets[matrix.account.username_secret] }}
+          SWUDK_PASSWORD: ${{ secrets[matrix.account.password_secret] }}
+          SWUDK_AUTH_TOKEN: ${{ secrets[matrix.account.token_secret] }}
+          # 瞬时失败自动重试：总尝试 3 次，首次等待 8 秒后指数退避
+          SWUDK_MAX_ATTEMPTS: "3"
+          SWUDK_RETRY_DELAY: "8"
+        run: |
+          echo "========================================="
+          echo "开始执行签到任务 (Rust CLI)"
+          echo "账号名称: ${{ matrix.account.name }}"
+          echo "时间: $(date '+%Y-%m-%d %H:%M:%S')"
+          if [ -z "$SWUDK_USERNAME" ]; then
+            echo "⚠️  账号未配置（Secret: ${{ matrix.account.username_secret }}）"
+          fi
+          echo "========================================="
+          echo ""
+
+          if [ -z "$SWUDK_USERNAME" ] || { [ -z "$SWUDK_PASSWORD" ] && [ -z "$SWUDK_AUTH_TOKEN" ]; }; then
+            echo "❌ 账号或认证凭据未配置，跳过签到"
+            echo "请在 GitHub Secrets 中配置："
+            echo "  - ${{ matrix.account.username_secret }}"
+            echo "  - ${{ matrix.account.password_secret }} 或 ${{ matrix.account.token_secret }}"
+            {
+              echo "status_code=CONFIG_ERROR"
+              echo "status_msg=账号或认证凭据未配置"
+              echo "full_result=账号或认证凭据未配置"
+              echo "exit_code=1"
+            } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          # CLI 对签到异常状态返回 1；关闭 errexit，确保仍能验证结构化结果
+          set +e
+          "$SWU_CLI_BIN" run --json > checkin_result.json
+          exit_code=$?
+          set -e
+
+          if ! "$SWU_CLI_BIN" actions-result checkin_result.json "$GITHUB_OUTPUT"; then
+            {
+              echo "status_code=OUTPUT_ERROR"
+              echo "status_msg=结构化签到结果无效"
+              echo "status_name=output_error"
+              echo "full_result=结构化签到结果无效"
+              echo "exit_code=$exit_code"
+            } >> "$GITHUB_OUTPUT"
+            echo "❌ 签到程序未产生有效的 schema_version=1 JSON 结果"
+            exit 1
+          fi
+
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+          status_code=$(jq -r '.code' checkin_result.json)
+          status_msg=$(jq -r '.message' checkin_result.json)
+
+          echo ""
+          echo "========================================="
+          echo "签到结果"
+          echo "========================================="
+          jq . checkin_result.json
+          echo ""
+
+          echo "========================================="
+          echo "状态码: $status_code"
+          echo "状态信息: $status_msg"
+          echo "退出码: $exit_code"
+          echo "========================================="
+
+          # 1=成功, 2=已签到, 5=请假期间无需签到
+          if [[ "$status_code" != "1" && "$status_code" != "2" && "$status_code" != "5" ]] || \
+            [[ "$exit_code" != "0" ]]; then
+            echo ""
+            echo "⚠️  多次重试后仍异常，准备发送通知邮件"
+            exit 1
+          fi
+
+          echo ""
+          echo "✅ 签到正常完成"
+        continue-on-error: true
+
+      - name: 汇总签到执行结果
+        id: execution_result
+        if: always()
+        env:
+          CHECKIN_OUTCOME: ${{ steps.checkin.outcome }}
+          CHECKIN_EXIT_CODE: ${{ steps.checkin.outputs.exit_code }}
+          CHECKIN_STATUS_CODE: ${{ steps.checkin.outputs.status_code }}
+        run: |
+          ok=false
+          if [[ "$CHECKIN_OUTCOME" == "success" && "$CHECKIN_EXIT_CODE" == "0" ]] && \
+            [[ "$CHECKIN_STATUS_CODE" == "1" || "$CHECKIN_STATUS_CODE" == "2" || "$CHECKIN_STATUS_CODE" == "5" ]]; then
+            ok=true
+          fi
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: 格式化执行时间
+        id: format_time
+        if: always()
+        run: |
+          echo "beijing_time=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
+
+      - name: 检查邮件通知配置
+        id: mail_config
+        if: always() && steps.execution_result.outputs.ok != 'true'
+        env:
+          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+          MAIL_PORT: ${{ secrets.MAIL_PORT }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+        run: |
+          required_vars=(MAIL_SERVER MAIL_PORT MAIL_USERNAME MAIL_PASSWORD NOTIFY_EMAIL)
+          missing_vars=()
+
+          for variable_name in "${required_vars[@]}"; do
+            if [ -z "${!variable_name:-}" ]; then
+              missing_vars+=("$variable_name")
+            fi
+          done
+
+          if [ "${#missing_vars[@]}" -gt 0 ]; then
+            missing_text=$(IFS=', '; echo "${missing_vars[*]}")
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "missing=$missing_text" >> "$GITHUB_OUTPUT"
+            echo "::warning::邮件通知配置不完整，已跳过发送。缺少: $missing_text"
+            echo ""
+            echo "⚠️ 邮件通知未发送：配置不完整"
+            echo "缺少配置: $missing_text"
+            echo "请进入 GitHub 仓库 Settings → Secrets and variables → Actions，补齐以上 Secret。"
+            echo "签到结果仍以本次运行的状态码和 Actions 日志为准。"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "missing=" >> "$GITHUB_OUTPUT"
+            echo "✅ 邮件通知配置检查通过"
+          fi
+
+      - name: 发送通知邮件
+        id: send_mail
+        if: always() && steps.execution_result.outputs.ok != 'true' && steps.mail_config.outputs.configured == 'true'
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@4226df7daafa6fc901a43789c49bf7ab309066e7 # v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: '⚠️ SWU 查寝打卡｜${{ matrix.account.name }}｜${{ steps.checkin.outputs.status_msg }}'
+          to: ${{ secrets.NOTIFY_EMAIL }}
+          from: ${{ secrets.MAIL_USERNAME }}
+          body: |
+            SWU 查寝打卡
+
+            自动签到异常通知
+            ====================
+
+            账号：${{ matrix.account.name }}
+            状态码：${{ steps.checkin.outputs.status_code }}
+            状态信息：${{ steps.checkin.outputs.status_msg }}
+            执行时间：${{ steps.format_time.outputs.beijing_time }} (北京时间)
+
+            本次脚本已完成自动重试。完整结果：
+            ${{ steps.checkin.outputs.full_result }}
+
+            状态码说明：
+            [0] 今日无签到记录
+            [1] 签到成功
+            [2] 已签到
+            [3] 登录失败，请检查账号密码 Secret
+            [4] 网络错误或数据异常
+            [5] 请假期间无需签到
+            [CONFIG_ERROR] 运行配置不完整
+
+            查看 Actions 日志：
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          html_body: |
+            <!doctype html>
+            <html lang="zh-CN">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>SWU 查寝打卡异常通知</title>
+            </head>
+            <body style="margin:0;padding:0;background:#f8fafc;color:#475569;font-family:'Segoe UI','Microsoft YaHei',Arial,sans-serif;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;margin:0;padding:32px 12px;">
+                <tr>
+                  <td align="center">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;border-collapse:collapse;">
+                      <tr>
+                        <td style="padding:0 4px 16px;text-align:left;">
+                          <span style="color:#0f172a;font-size:18px;font-weight:700;">SWU 查寝打卡</span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="border:1px solid #e2e8f0;border-radius:10px;background:#ffffff;padding:32px 28px;">
+                          <div style="color:#2563eb;font-size:11px;line-height:1.4;font-weight:700;letter-spacing:1.2px;margin-bottom:10px;">自动签到通知</div>
+                          <h1 style="margin:0;color:#0f172a;font-size:23px;line-height:1.4;font-weight:700;">签到任务需要关注</h1>
+                          <div style="height:2px;width:40px;background:#2563eb;margin:18px 0 22px;"></div>
+
+                          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:22px;">
+                            <tr>
+                              <td style="padding:0 0 12px;color:#64748b;font-size:13px;width:92px;">账号</td>
+                              <td style="padding:0 0 12px;color:#0f172a;font-size:14px;font-weight:600;">${{ matrix.account.name }}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding:0 0 12px;color:#64748b;font-size:13px;">状态码</td>
+                              <td style="padding:0 0 12px;color:#0f172a;font-size:14px;font-weight:600;">${{ steps.checkin.outputs.status_code }}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding:0;color:#64748b;font-size:13px;">状态信息</td>
+                              <td style="padding:0;color:#0f172a;font-size:14px;font-weight:600;">${{ steps.checkin.outputs.status_msg }}</td>
+                            </tr>
+                          </table>
+
+                          <div style="padding:16px;border-radius:8px;background:#eff6ff;border:1px solid #dbeafe;color:#1e3a8a;font-size:14px;line-height:1.75;">
+                              脚本已完成自动重试。详细日志请点击下方按钮查看。
+                          </div>
+
+                          <div style="margin-top:24px;text-align:center;">
+                            <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" style="display:inline-block;padding:11px 18px;border-radius:7px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;">查看 Actions 日志</a>
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="padding:20px 4px 0;text-align:center;color:#64748b;font-size:13px;line-height:1.7;">
+                          <div>此邮件由 SWU 查寝打卡自动发送</div>
+                          <div>如果任务已经恢复正常，可以忽略本邮件。</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>
+
+      - name: 邮件通知结果
+        if: always() && steps.execution_result.outputs.ok != 'true'
+        run: |
+          if [ "${{ steps.mail_config.outputs.configured }}" != "true" ]; then
+            echo "⚠️ 邮件通知未发送：邮件配置不完整"
+            echo "缺少配置: ${{ steps.mail_config.outputs.missing }}"
+          elif [ "${{ steps.send_mail.outcome }}" != "success" ]; then
+            echo "⚠️ 邮件通知发送失败：请检查 SMTP 服务器、端口、邮箱账号和授权码"
+            echo "签到结果不受邮件发送失败影响，详细 SMTP 错误请查看上一步日志"
+          else
+            echo "✅ 异常通知邮件已发送"
+          fi
+
+      - name: 最终状态检查
+        if: always()
+        env:
+          CHECKIN_OK: ${{ steps.execution_result.outputs.ok }}
+        run: |
+          echo ""
+          echo "========================================="
+          echo "任务执行完成 - ${{ matrix.account.name }}"
+          echo "========================================="
+          echo "状态码: ${{ steps.checkin.outputs.status_code }}"
+          echo "状态信息: ${{ steps.checkin.outputs.status_msg }}"
+
+          if [ "$CHECKIN_OK" = "true" ] && [ "${{ steps.checkin.outputs.status_code }}" = "1" ]; then
+            echo "✅ 签到成功"
+          elif [ "$CHECKIN_OK" = "true" ] && [ "${{ steps.checkin.outputs.status_code }}" = "2" ]; then
+            echo "✅ 已签到，无需重复"
+          elif [ "$CHECKIN_OK" = "true" ] && [ "${{ steps.checkin.outputs.status_code }}" = "5" ]; then
+            echo "✅ 请假期间无需签到"
+          else
+            echo "⚠️ 签到任务异常"
+            if [ "${{ steps.mail_config.outputs.configured }}" = "true" ] && [ "${{ steps.send_mail.outcome }}" = "success" ]; then
+              echo "✅ 异常通知邮件已发送"
+            elif [ "${{ steps.mail_config.outputs.configured }}" != "true" ]; then
+              echo "⚠️ 邮件通知未发送：配置不完整"
+            else
+              echo "⚠️ 邮件通知发送失败，请检查 SMTP 配置"
+            fi
+            exit 1
+          fi
+          echo "========================================="

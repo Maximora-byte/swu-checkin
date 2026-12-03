@@ -343,3 +343,106 @@ fn contract_handshake_is_feature_gated() {
     #[cfg(not(feature = "contract-offline"))]
     exact(output, 2, "", "参数无效，请使用 --help 查看用法。\n");
 }
+
+#[test]
+fn formal_run_outputs_single_line_json_redirects_diagnostics_and_records_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("formal.lock");
+    let status = dir.path().join("status.json");
+
+    // Without password or token, formal run fails closed without hitting network and writes status.
+    for args in [&["run", "--json"][..], &["--json"]] {
+        let out = cli(args)
+            .env("SWUDK_USERNAME", "synthetic")
+            .env("SWUDK_LOCK_FILE", &lock)
+            .env("SWUDK_STATUS_FILE", &status)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stdout.lines().count(), 1);
+        assert!(!stderr.contains("尚未启用"));
+        assert!(stderr.contains("stage=token_validation"));
+        let result = swu_core::models::CheckinResult::from_json_str(stdout.trim()).unwrap();
+        assert_eq!(result.mode, swu_core::models::RunMode::Checkin);
+        assert_eq!(result.code, 4);
+        assert_eq!(result.attempts, 1);
+    }
+
+    // With password and no OCR provider compiled in, formal run fails safely at auth (code 3)
+    // and never leaks the password to stdout, stderr, or status.json.
+    let secret = "super-secret-password-value";
+    let text_run = cli(&["run"])
+        .env("SWUDK_USERNAME", "synthetic")
+        .env("SWUDK_PASSWORD", secret)
+        .env("SWUDK_LOCK_FILE", &lock)
+        .env("SWUDK_STATUS_FILE", &status)
+        .env("SWUDK_MAX_ATTEMPTS", "0")
+        .env("SWUDK_RETRY_DELAY", "invalid")
+        .output()
+        .unwrap();
+    assert_eq!(text_run.status.code(), Some(1));
+    let stdout = String::from_utf8(text_run.stdout).unwrap();
+    let stderr = String::from_utf8(text_run.stderr).unwrap();
+    assert!(stdout.contains("[3] 登录失败"));
+    assert!(!stdout.contains(secret));
+    assert!(!stderr.contains(secret));
+    assert!(stderr.is_empty());
+
+    let stored = swu_platform::storage::load_run_status(&status)
+        .unwrap()
+        .unwrap();
+    assert!(!stored.successful);
+    assert_eq!(stored.attempts.len(), 3);
+    assert_eq!(stored.attempts.last().unwrap().code, 3);
+    let status_text = std::fs::read_to_string(&status).unwrap();
+    assert!(!status_text.contains(secret));
+
+    let status_cmd = cli(&["status", "--file"]).arg(&status).output().unwrap();
+    assert_eq!(status_cmd.status.code(), Some(0));
+    let status_stdout = String::from_utf8(status_cmd.stdout).unwrap();
+    assert!(status_stdout.contains("[3] 登录失败"));
+}
+
+#[test]
+fn formal_run_ignores_status_save_errors_and_rejects_whitespace_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("formal.lock");
+    let bad_status_path = dir.path().join("status-dir");
+    std::fs::create_dir(&bad_status_path).unwrap();
+
+    let out = cli(&["run", "--json"])
+        .env("SWUDK_USERNAME", "synthetic")
+        .env("SWUDK_AUTH_TOKEN", "   ")
+        .env("SWUDK_LOCK_FILE", &lock)
+        .env("SWUDK_STATUS_FILE", &bad_status_path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stdout.lines().count(), 1);
+    let result = swu_core::models::CheckinResult::from_json_str(stdout.trim()).unwrap();
+    assert_eq!(result.mode, swu_core::models::RunMode::Checkin);
+    assert_eq!(result.code, 4);
+    assert!(stderr.contains("状态记录失败：StatusStorageError"));
+    assert!(!stderr.contains("status-dir"));
+}
+
+#[test]
+fn setup_requires_password_and_ignores_auth_token_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("formal.lock");
+    let status = dir.path().join("status.json");
+    let out = cli(&["setup"])
+        .env("SWUDK_USERNAME", "synthetic")
+        .env("SWUDK_AUTH_TOKEN", "synthetic-token")
+        .env("SWUDK_LOCK_FILE", &lock)
+        .env("SWUDK_STATUS_FILE", &status)
+        .output()
+        .unwrap();
+    exact(out, 1, "配置验证失败：账号和密码不能为空\n", "");
+    assert!(!lock.exists());
+    assert!(!status.exists());
+}
