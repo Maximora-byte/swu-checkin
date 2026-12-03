@@ -1,0 +1,69 @@
+import { AboutSlint } from "std-widgets.slint";
+import { ButtonKind, CampusButton, Theme } from "./components.slint";
+
+export component AboutDialogContent inherits Rectangle {
+    in property <string> app-version: "2.4.1";
+    in property <string> font-family;
+    callback close-requested;
+
+    background: Theme.card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.border;
+    forward-focus: close-button;
+
+    init => {
+        close-button.focus();
+    }
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close-requested();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+
+            Text {
+                text: "关于 SWU 查寝";
+                color: Theme.text;
+                font-family: root.font-family;
+                font-size: 16px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: "版本 " + root.app-version + " · MatchAll\n本软件依据 MatchAll 非商业源码共享许可 1.0 分发；桌面界面采用 Slint（LicenseRef-Slint-Royalty-free-2.0）。";
+                color: Theme.muted;
+                font-family: root.font-family;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                background: Theme.log-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: 6px;
+                min-height: 112px;
+                AboutSlint { }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                close-button := CampusButton {
+                    text: "关闭";
+                    accessible-title: "关闭关于窗口";
+                    kind: ButtonKind.primary;
+                    font-family: root.font-family;
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+    }
+}

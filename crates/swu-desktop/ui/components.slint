@@ -1,0 +1,360 @@
+export global Theme {
+    out property <color> brand: #1F4A3A;
+    out property <color> brand-text: #FFFFFF;
+    out property <color> brand-muted: #CFE3D6;
+    out property <color> background: #F3F6F2;
+    out property <color> card: #FFFEFB;
+    out property <color> border: #DDE5DC;
+    out property <color> text: #1D3028;
+    out property <color> muted: #5F6E64;
+    out property <color> primary: #245C47;
+    out property <color> primary-active: #1B4A39;
+    out property <color> primary-disabled: #A8C2B4;
+    out property <color> secondary: #E6EEE7;
+    out property <color> secondary-active: #D5E3D8;
+    out property <color> caution: #8A5A12;
+    out property <color> caution-bg: #FFF1D6;
+    out property <color> caution-active: #FFE3B0;
+    out property <color> caution-text: #5E4313;
+    out property <color> error: #AD3E38;
+    out property <color> error-bg: #FFE9E5;
+    out property <color> done-bg: #DDEEE3;
+    out property <color> busy-bg: #FFEDCE;
+    out property <color> log-bg: #F6F8F5;
+    out property <color> disabled-text: #9AA69E;
+    out property <color> pill-idle-bg: #2E5E4B;
+}
+
+export enum ButtonKind {
+    primary,
+    secondary,
+    caution,
+    header-subtle,
+}
+
+export enum PillKind {
+    idle,
+    busy,
+    done,
+    error,
+}
+
+export component CampusButton inherits Rectangle {
+    in property <string> text;
+    in property <string> accessible-title;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> enabled: true;
+    in property <string> font-family;
+    out property <bool> has-focus: focus-scope.has-focus;
+
+    callback clicked;
+
+    private property <color> base-bg:
+        root.kind == ButtonKind.primary ? Theme.primary :
+        root.kind == ButtonKind.caution ? Theme.caution-bg :
+        root.kind == ButtonKind.header-subtle ? Theme.pill-idle-bg :
+        Theme.secondary;
+    private property <color> hover-bg:
+        root.kind == ButtonKind.primary ? Theme.primary-active :
+        root.kind == ButtonKind.caution ? Theme.caution-active :
+        root.kind == ButtonKind.header-subtle ? #3A725C :
+        Theme.secondary-active;
+    private property <color> fg-color:
+        !root.enabled ? Theme.disabled-text :
+        root.kind == ButtonKind.primary || root.kind == ButtonKind.header-subtle ? Theme.brand-text :
+        root.kind == ButtonKind.caution ? Theme.caution-text :
+        Theme.text;
+
+    min-height: 34px;
+    min-width: max(68px, label-layout.min-width);
+    border-radius: 5px;
+    border-width: focus-scope.has-focus ? 2px : 1px;
+    border-color: focus-scope.has-focus ? (root.kind == ButtonKind.header-subtle ? Theme.brand-text : Theme.primary) :
+                  !root.enabled ? Theme.border :
+                  root.kind == ButtonKind.caution ? #E8C98E :
+                  root.kind == ButtonKind.header-subtle ? #457D66 :
+                  transparent;
+    background: !root.enabled ? (root.kind == ButtonKind.primary ? Theme.primary-disabled : Theme.secondary) :
+                (touch.pressed || touch.has-hover) ? root.hover-bg :
+                root.base-bg;
+
+    forward-focus: focus-scope;
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-label: root.accessible-title != "" ? root.accessible-title : root.text;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (root.enabled && (event.text == " " || event.text == Key.Return)) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                focus-scope.focus();
+                root.clicked();
+            }
+        }
+    }
+
+    label-layout := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        alignment: center;
+        Text {
+            text: root.text;
+            color: root.fg-color;
+            font-family: root.font-family;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component CampusRadio inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <string> font-family;
+
+    callback selected-clicked;
+
+    min-height: 28px;
+    border-radius: 4px;
+    border-width: focus-scope.has-focus ? 1px : 0px;
+    border-color: Theme.primary;
+    background: touch.has-hover && root.enabled ? Theme.log-bg : transparent;
+
+    forward-focus: focus-scope;
+    accessible-role: radio-button;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-label: root.text;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.selected-clicked();
+        }
+    }
+
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (root.enabled && (event.text == " " || event.text == Key.Return)) {
+                root.selected-clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                focus-scope.focus();
+                root.selected-clicked();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: !root.enabled ? Theme.disabled-text : (root.selected ? Theme.primary : Theme.muted);
+            background: Theme.card;
+
+            if root.selected: Rectangle {
+                width: 8px;
+                height: 8px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: root.enabled ? Theme.primary : Theme.disabled-text;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.disabled-text;
+            font-family: root.font-family;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component CampusCheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> font-family;
+
+    callback toggled;
+
+    min-height: 28px;
+    border-radius: 4px;
+    border-width: focus-scope.has-focus ? 1px : 0px;
+    border-color: Theme.primary;
+    background: touch.has-hover && root.enabled ? Theme.log-bg : transparent;
+
+    forward-focus: focus-scope;
+    accessible-role: checkbox;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.text;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.toggled();
+        }
+    }
+
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (root.enabled && (event.text == " " || event.text == Key.Return)) {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                focus-scope.focus();
+                root.toggled();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 17px;
+            height: 17px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            border-width: root.checked ? 0px : 1.5px;
+            border-color: root.enabled ? Theme.muted : Theme.disabled-text;
+            background: root.checked ? (root.enabled ? Theme.primary : Theme.disabled-text) : Theme.card;
+
+            if root.checked: Text {
+                text: "✓";
+                color: Theme.brand-text;
+                font-size: 12px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.disabled-text;
+            font-family: root.font-family;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> font-family;
+
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: 6px;
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 12px;
+        padding-bottom: 14px;
+        spacing: 8px;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-family: root.font-family;
+            font-size: 15px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+
+        @children
+    }
+}
+
+export component StatusPill inherits Rectangle {
+    in property <string> text;
+    in property <PillKind> kind: PillKind.idle;
+    in property <string> font-family;
+
+    border-radius: 4px;
+    background:
+        root.kind == PillKind.busy ? Theme.busy-bg :
+        root.kind == PillKind.done ? Theme.done-bg :
+        root.kind == PillKind.error ? Theme.error-bg :
+        Theme.pill-idle-bg;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        Text {
+            text: root.text;
+            color:
+                root.kind == PillKind.busy ? Theme.caution-text :
+                root.kind == PillKind.done ? Theme.primary :
+                root.kind == PillKind.error ? Theme.error :
+                Theme.brand-text;
+            font-family: root.font-family;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}

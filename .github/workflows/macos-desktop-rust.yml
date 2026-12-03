@@ -1,0 +1,76 @@
+name: macOS Rust desktop preview
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact commit to build and verify
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - crates/swu-desktop/**
+      - crates/swu-core/**
+      - crates/swu-platform/**
+      - crates/swu-cli/**
+      - scripts/macos/build-rust.sh
+      - packaging/rust/ort-manifest.json
+      - .github/workflows/macos-desktop-rust.yml
+
+permissions:
+  contents: read
+
+jobs:
+  macos-desktop-rust:
+    name: macos-desktop-rust-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - name: Check out requested revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Prepare locked Rust 1.89.0 toolchain
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --target ${{ matrix.target }} --no-self-update
+          rustup default 1.89.0
+
+      - name: Fetch dependencies and run desktop & platform tests offline
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          cargo fetch --locked
+          cargo test --offline --locked -p swu-desktop
+          cargo test --offline --locked -p swu-platform
+
+      - name: Build native Rust .app bundle and standalone CLI
+        env:
+          PYTHON: python3
+        run: ./scripts/macos/build-rust.sh
+
+      - name: Upload unnotarized Rust macOS preview and CLI
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swu-checkin-rust-macos-${{ matrix.arch }}-${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          path: |
+            dist/macos/*-preview.zip
+            dist/macos/swu-checkin-*.tar.gz
+            dist/macos/BUILD-INFO.json
+            dist/macos/SHA256SUMS.txt
+            dist/macos/LICENSE-INVENTORY.json
+          if-no-files-found: error
+          retention-days: 14
