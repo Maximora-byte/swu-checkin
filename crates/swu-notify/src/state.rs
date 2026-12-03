@@ -98,8 +98,12 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
                 match fs::canonicalize(&result) {
                     Ok(real) => result = real,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                        if fs::symlink_metadata(&result).is_ok() {
-                            return Err(e);
+                        match fs::symlink_metadata(&result) {
+                            // Another starter may have just created this component.
+                            // Resolve it now, including any link; dangling links still fail.
+                            Ok(_) => result = fs::canonicalize(&result)?,
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                            Err(e) => return Err(e),
                         }
                     }
                     Err(e) => return Err(e),
@@ -386,10 +390,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let shared = root.path().join("shared");
         let private = root.path().join("private");
+        let start = std::sync::Barrier::new(8);
         let claims = std::thread::scope(|s| {
             let tasks: Vec<_> = (0..8)
                 .map(|_| {
                     s.spawn(|| {
+                        start.wait();
                         NotifyState::prepare(&private, &shared, DAY, false)
                             .unwrap()
                             .claim()
@@ -474,5 +480,10 @@ mod tests {
         symlink(&shared, &alias).unwrap();
         assert!(NotifyState::prepare(&alias.join("child"), &shared, DAY, true).is_err());
         assert!(!shared.join("child").exists());
+        let missing = root.path().join("missing");
+        let dangling = root.path().join("dangling");
+        symlink(&missing, &dangling).unwrap();
+        assert!(NotifyState::prepare(&dangling.join("child"), &shared, DAY, true).is_err());
+        assert!(!missing.exists());
     }
 }
