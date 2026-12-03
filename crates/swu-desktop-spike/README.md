@@ -15,6 +15,34 @@ cargo build --locked --release -p swu-desktop-spike
 
 Windows 发行文件为 `target/release/swu-desktop-spike.exe`，macOS 为 `target/release/swu-desktop-spike`。用 PowerShell 的 `(Get-Item target/release/swu-desktop-spike.exe).Length` 或 macOS 的 `stat -f %z target/release/swu-desktop-spike` 记录单个文件的字节数。同时注明操作系统、架构、Rust 版本和提交。
 
+## 下载 Windows x64 与 macOS 15 arm64 样机
+
+在 PR 的 **Slint desktop spike** 工作流中按系统下载 `slint-spike-windows-x64-<完整提交 SHA>` 或 `slint-spike-macos-arm64-<完整提交 SHA>`。展开 GitHub 提供的 ZIP 后，从工件目录运行。
+
+Windows PowerShell：
+
+```powershell
+$archive = 'swu-desktop-spike-windows-x64.zip'
+if ((Get-FileHash $archive).Hash -ne ((Get-Content archive.sha256) -split ' ')[0]) { throw 'Archive digest mismatch' }
+Expand-Archive $archive -DestinationPath spike
+$exe = 'spike/swu-desktop-spike.exe'
+if ((Get-FileHash $exe).Hash -ne ((Get-Content binary.sha256) -split ' ')[0]) { throw 'Executable digest mismatch' }
+(Start-Process -FilePath $exe -ArgumentList '--smoke-check' -Wait -PassThru).ExitCode
+Start-Process -FilePath $exe
+```
+
+macOS 终端：
+
+```sh
+shasum -a 256 -c archive.sha256
+tar -xzf swu-desktop-spike-macos-arm64.tar.gz
+shasum -a 256 -c binary.sha256
+./swu-desktop-spike --smoke-check
+./swu-desktop-spike
+```
+
+`build.txt` 记录构建源提交、架构、字节数及归档解出后的冒烟结果。同一提交的完整依赖审计输出保存在 macOS 工件的 `cargo-deny.log`。使用对应平台的最后一条命令打开原生窗口，按下表记录 IME 与读屏的实际表现。
+
 ## 实机验收
 
 对每个操作系统及缩放设置分别登记通过、失败或待测，并保存系统版本、输入法、屏幕阅读器和失败步骤。无头冒烟不能代替这些交互检查。

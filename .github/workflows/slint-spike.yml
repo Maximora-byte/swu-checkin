@@ -1,0 +1,148 @@
+name: Slint desktop spike
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/slint-spike.yml"
+      - "crates/swu-desktop-spike/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slint-spike-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spike:
+    name: Release and smoke (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Build the native release executable
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cargo fetch --locked
+          cargo build --frozen --release -p swu-desktop-spike
+
+      - name: Smoke-test and archive the macOS executable
+        if: runner.os == 'macOS'
+        id: mac_package
+        run: |
+          root=target/release
+          binary=swu-desktop-spike
+          arch=$(lipo -archs "$root/$binary")
+          test "$arch" = arm64
+          "$root/$binary" --smoke-check
+          mkdir evidence
+          package="swu-desktop-spike-macos-arm64.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "evidence/$package" -C "$root" "$binary"
+          (cd "$root"; shasum -a 256 "$binary") > evidence/binary.sha256
+          (cd evidence; shasum -a 256 "$package") > evidence/archive.sha256
+          # Validate what a reviewer actually receives, including the executable bit.
+          verify=$(mktemp -d)
+          tar -xzf "evidence/$package" -C "$verify"
+          (cd "$verify"; shasum -a 256 -c "$GITHUB_WORKSPACE/evidence/binary.sha256")
+          "$verify/$binary" --smoke-check
+          {
+            echo "source_commit=$SOURCE_SHA"
+            echo "macos_version=$(sw_vers -productVersion)"
+            echo "architecture=$arch"
+            echo "rustc=$(rustc --version)"
+            echo "binary_bytes=$(stat -f %z "$root/$binary")"
+            echo "archive_bytes=$(stat -f %z "evidence/$package")"
+            echo "compression=tar+gzip"
+            echo "extracted_binary_smoke_exit=0"
+            cat evidence/binary.sha256 evidence/archive.sha256
+          } | tee evidence/build.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke-test and archive the Windows executable
+        if: runner.os == 'Windows'
+        id: win_package
+        shell: pwsh
+        run: |
+          $binary = Get-Item target/release/swu-desktop-spike.exe
+          $bytes = [IO.File]::ReadAllBytes($binary.FullName)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) {
+            throw 'Expected an x86-64 PE executable.'
+          }
+          $smoke = Start-Process -FilePath $binary.FullName -ArgumentList '--smoke-check' -NoNewWindow -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) { throw 'Release smoke failed.' }
+          New-Item -ItemType Directory evidence | Out-Null
+          $archive = 'swu-desktop-spike-windows-x64.zip'
+          Compress-Archive -LiteralPath $binary.FullName -DestinationPath "evidence/$archive" -CompressionLevel Optimal
+          $digest = (Get-FileHash -LiteralPath $binary.FullName).Hash.ToLowerInvariant()
+          "$digest  $($binary.Name)" | Set-Content evidence/binary.sha256
+          $zipDigest = (Get-FileHash -LiteralPath "evidence/$archive").Hash.ToLowerInvariant()
+          "$zipDigest  $archive" | Set-Content evidence/archive.sha256
+          $verify = Join-Path $env:RUNNER_TEMP 'slint-spike-archive-check'
+          Expand-Archive -LiteralPath "evidence/$archive" -DestinationPath $verify
+          $extracted = Join-Path $verify $binary.Name
+          if ((Get-FileHash -LiteralPath $extracted).Hash -ne $digest) { throw 'Archive verification failed.' }
+          $smoke = Start-Process -FilePath $extracted -ArgumentList '--smoke-check' -NoNewWindow -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) { throw 'Extracted release smoke failed.' }
+          @(
+            "source_commit=$env:SOURCE_SHA"
+            "windows_version=$([Environment]::OSVersion.Version)"
+            "architecture=x86_64"
+            "rustc=$(rustc --version)"
+            "binary_bytes=$($binary.Length)"
+            "archive_bytes=$((Get-Item "evidence/$archive").Length)"
+            "compression=zip+deflate"
+            "extracted_binary_smoke_exit=$($smoke.ExitCode)"
+            (Get-Content evidence/binary.sha256)
+            (Get-Content evidence/archive.sha256)
+          ) | Set-Content evidence/build.txt
+          Get-Content evidence/build.txt | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Prepare the full dependency audit
+        if: runner.os == 'macOS'
+        run: |
+          release=cargo-deny-0.22.2-aarch64-apple-darwin
+          tarball="$RUNNER_TEMP/$release.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$release.tar.gz" -o "$tarball"
+          echo "901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd  $tarball" | shasum -a 256 -c -
+          tar -xzf "$tarball" -C "$HOME/.cargo/bin" --strip-components=1 "$release/cargo-deny"
+          cargo deny --locked fetch
+
+      - name: Audit advisories, bans, licenses and sources
+        if: runner.os == 'macOS'
+        run: |
+          result=0
+          cargo deny --frozen check > evidence/cargo-deny.log 2>&1 || result=$?
+          cat evidence/cargo-deny.log
+          echo "cargo_deny_exit=$result" | tee -a evidence/build.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+
+      - name: Upload the smoke-tested spike and evidence
+        if: ${{ !cancelled() && (steps.mac_package.outcome == 'success' || steps.win_package.outcome == 'success') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: slint-spike-${{ matrix.platform }}-${{ env.SOURCE_SHA }}
+          path: evidence/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
