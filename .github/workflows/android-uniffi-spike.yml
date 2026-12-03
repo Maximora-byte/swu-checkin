@@ -49,7 +49,11 @@ jobs:
           trap '"$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true' EXIT
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           timeout 180s adb -s emulator-5554 wait-for-device
-          timeout 240s bash -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          deadline=$((SECONDS + 240))
+          until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do
+            if (( SECONDS >= deadline )); then exit 1; fi
+            sleep 2
+          done
           adb -s emulator-5554 shell wm dismiss-keyguard
           python3 android/uniffi-spike/verify.py instrument --serial emulator-5554
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
