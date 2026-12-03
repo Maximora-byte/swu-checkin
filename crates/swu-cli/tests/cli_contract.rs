@@ -127,6 +127,15 @@ fn help_and_status_work_with_missing_ocr_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("status.json");
     exact(
+        cli(&["status", "--file", ""])
+            .env("SWUDK_STATUS_FILE", &path)
+            .output()
+            .unwrap(),
+        0,
+        &format!("尚无本地运行状态：{}\n", path.display()),
+        "",
+    );
+    exact(
         cli(&["status", "--file"]).arg(&path).output().unwrap(),
         0,
         &format!("尚无本地运行状态：{}\n", path.display()),
@@ -138,6 +147,13 @@ fn help_and_status_work_with_missing_ocr_files() {
         1,
         "",
         "无法读取本地状态文件\n",
+    );
+    std::fs::write(&path, b"{}").unwrap();
+    exact(
+        cli(&["status", "--file"]).arg(&path).output().unwrap(),
+        1,
+        "",
+        "本地状态文件结构无效\n",
     );
 }
 
@@ -204,6 +220,21 @@ fn notify_dispatches_configuration_errors_before_any_delivery() {
             .env("SWUDK_NOTIFY_CHANNEL", "unsupported");
         exact(
             alias.output().unwrap(),
+            2,
+            "",
+            "notify stage=config reason=invalid_channel outcome=not_sent\n",
+        );
+    }
+    #[cfg(windows)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let alias = dir.path().join("SwU-ChEcKiN-NoTiFy.ExE");
+        std::fs::copy(env!("CARGO_BIN_EXE_swu-checkin"), &alias).unwrap();
+        exact(
+            Command::new(alias)
+                .env("SWUDK_NOTIFY_CHANNEL", "unsupported")
+                .output()
+                .unwrap(),
             2,
             "",
             "notify stage=config reason=invalid_channel outcome=not_sent\n",

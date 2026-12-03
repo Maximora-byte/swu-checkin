@@ -7,6 +7,7 @@ use swu_platform::storage::load_run_status;
 
 pub(crate) fn status(path: Option<&Path>) -> i32 {
     let path = path
+        .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .or_else(|| {
             std::env::var_os("SWUDK_STATUS_FILE")
@@ -34,8 +35,8 @@ pub(crate) fn status(path: Option<&Path>) -> i32 {
                 None => println!("最近一次：无运行记录"),
             }
         }
-        Err(_) => {
-            eprintln!("无法读取本地状态文件");
+        Err(err) => {
+            eprintln!("{err}");
             return 1;
         }
     }

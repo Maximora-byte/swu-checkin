@@ -56,7 +56,8 @@ fn run() -> i32 {
     let mut argv: Vec<_> = std::env::args_os().collect();
     let name = argv.first().and_then(|s| Path::new(s).file_name());
     let alias = name == Some(OsStr::new("swu-checkin-notify"))
-        || (cfg!(windows) && name == Some(OsStr::new("swu-checkin-notify.exe")));
+        || (cfg!(windows)
+            && name.is_some_and(|n| n.eq_ignore_ascii_case("swu-checkin-notify.exe")));
     if alias && argv.get(1).map(|s| s.as_os_str()) != Some(OsStr::new("notify")) {
         argv.insert(1, "notify".into());
     }

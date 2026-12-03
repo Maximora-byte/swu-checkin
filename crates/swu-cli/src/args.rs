@@ -1,3 +1,4 @@
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -35,7 +36,7 @@ pub enum Operation {
     Doctor(RestrictedFlags),
     /// 读取已有的本地状态
     Status {
-        #[arg(long)]
+        #[arg(long, value_parser = OsStringValueParser::new().map(PathBuf::from))]
         file: Option<PathBuf>,
         #[command(flatten)]
         flags: RestrictedFlags,
