@@ -7,7 +7,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.chaquo.python.PyObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -18,7 +17,7 @@ import org.junit.runner.Description
 import org.junit.runner.RunWith
 import java.io.File
 
-/** Full manual UI uses the real Python login/core but all transport is synthetic. */
+/** Full manual UI uses the real Rust core/OAuth logic with synthetic transport. */
 @RunWith(AndroidJUnit4::class)
 class CheckinUiTest {
     private val compose = createAndroidComposeRule<CheckinActivity>()
@@ -29,13 +28,11 @@ class CheckinUiTest {
     @Test fun manualLoginQueryConfirmationAndCancellation() {
         Log.i("ManualUiTest", "preparing synthetic login")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val python = PythonRuntime.instance(context)
-        val script = InstrumentationRegistry.getInstrumentation().context.assets.open("android_demo.py").bufferedReader().use { it.readText() }
-        val globals = python.getModule("__main__").get("__dict__")!!
-        python.getModule("builtins").callAttr("exec", script, globals)
-        val adapter = python.getModule("__main__").callAttr("make_android_demo", CheckinController.captcha,
-            File(context.noBackupFilesDir, "synthetic-ui.lock").absolutePath)
-        val backend: PyObject = adapter.get("demo_backend")!!
+        val adapter = createSyntheticDemoHarness(
+            context,
+            CheckinController.captcha,
+            File(context.noBackupFilesDir, "synthetic-ui.lock"),
+        )
         compose.runOnIdle {
             assertTrue(compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
             CheckinController.useSyntheticClient(adapter)
@@ -54,18 +51,18 @@ class CheckinUiTest {
             Log.i("ManualUiTest", "checking pending task")
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertTrue(CheckinController.pending)
-            assertEquals(0, backend.get("submissions")!!.toInt())
+            assertEquals(0, adapter.submissions())
             compose.onNodeWithText("手动签到").performScrollTo().performClick()
             compose.onNodeWithText("确认提交一次").assertIsNotEnabled()
             compose.onNodeWithText("返回查询").performClick()
-            assertEquals(0, backend.get("submissions")!!.toInt())
+            assertEquals(0, adapter.submissions())
             compose.onNodeWithText("手动签到").performClick()
             compose.onNodeWithTag("present").performClick()
             compose.onNodeWithText("确认提交一次").performClick()
             Log.i("ManualUiTest", "checking confirmed submit")
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertEquals("签到成功，服务端已确认。", CheckinController.result)
-            assertEquals(1, backend.get("submissions")!!.toInt())
+            assertEquals(1, adapter.submissions())
             compose.onNodeWithText("手动签到").assertIsNotEnabled()
             compose.onNodeWithText("查询今日状态").performScrollTo().performClick()
             compose.waitUntil(120_000) { !CheckinController.busy }
@@ -73,8 +70,8 @@ class CheckinUiTest {
             compose.onNodeWithText("只读诊断").performScrollTo().performClick()
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertFalse(CheckinController.result.contains("未通过"))
-            assertEquals(1, backend.get("submissions")!!.toInt())
-            adapter.callAttr("clear")
+            assertEquals(1, adapter.submissions())
+            adapter.clear()
             compose.onNodeWithText("查询今日状态").performScrollTo().performClick()
             compose.waitUntil(120_000) { CheckinController.captcha.pending != null }
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -82,7 +79,7 @@ class CheckinUiTest {
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(120_000) { !CheckinController.busy }
             assertTrue(CheckinController.result.startsWith("操作已取消"))
-            assertEquals(1, backend.get("submissions")!!.toInt())
+            assertEquals(1, adapter.submissions())
             Log.i("ManualUiTest", "completed")
         } finally {
             compose.runOnIdle { CheckinController.cancel() }

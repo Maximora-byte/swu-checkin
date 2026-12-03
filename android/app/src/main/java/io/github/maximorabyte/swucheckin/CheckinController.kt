@@ -6,17 +6,38 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.chaquo.python.PyObject
+import io.github.maximorabyte.swucheckin.bindings.AndroidCheckinClient
+import io.github.maximorabyte.swucheckin.bindings.CaptchaBroker
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+
+internal interface CheckinBackend {
+    fun run(operation: String, username: String, password: String, confirmed: Boolean): String
+    fun clear()
+    fun close() {}
+}
+
+private class NativeCheckinBackend(
+    private val inner: AndroidCheckinClient,
+) : CheckinBackend {
+    override fun run(operation: String, username: String, password: String, confirmed: Boolean): String =
+        inner.run(operation, username, password, confirmed)
+
+    override fun clear() = inner.clear()
+    override fun close() = inner.close()
+}
 
 /** Process memory survives rotation; passwords never enter saved instance state. */
 object CheckinController {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     val captcha = ManualCaptchaBroker()
-    private var client: PyObject? = null
+    private val brokerAdapter = object : CaptchaBroker {
+        override fun isCancelled(): Boolean = captcha.isCancelled()
+        override fun request(imageBytes: ByteArray): String? = captcha.request(imageBytes)
+    }
+    private var client: CheckinBackend? = null
     private var synthetic = false
     var username by mutableStateOf("")
         private set
@@ -52,7 +73,7 @@ object CheckinController {
 
     fun forget(context: Context) = storage(context) {
         delete()
-        client?.callAttr("clear")
+        client?.clear()
         main.post { username = ""; password = ""; remember = false; pending = false }
         "账号、密码和会话已清除。"
     }
@@ -83,10 +104,13 @@ object CheckinController {
         executor.execute {
             val response = try {
                 if (save && !synthetic) SecureAccountStore(app).save(Account(user, secret))
-                val active = client ?: PythonRuntime.instance(app).getModule("android_client")
-                    .get("AndroidClient")!!.call(captcha, File(app.noBackupFilesDir, "manual-checkin.lock").absolutePath)
-                    .also { client = it }
-                JSONObject(active.callAttr("run", operation, user, secret, confirmed).toString())
+                val active = client ?: NativeCheckinBackend(
+                    AndroidCheckinClient(
+                        brokerAdapter,
+                        File(app.noBackupFilesDir, "manual-checkin.lock").absolutePath,
+                    )
+                ).also { client = it }
+                JSONObject(active.run(operation, user, secret, confirmed))
             } catch (_: AccountStorageException) {
                 JSONObject().put("error", "storage_failed")
             } catch (_: Exception) {
@@ -115,7 +139,7 @@ object CheckinController {
                 "${it.second}：${if (checks.optBoolean(it.first)) "通过" else "未通过"}"
             }
         }
-        // Do not display arbitrary Python/server messages in the account UI.
+        // Do not display arbitrary Rust/server messages in the account UI.
         return when (value.optString("status")) {
             "probe_pending" -> "今日待签到。确认本人在寝后，可手动提交。"
             "success" -> "签到成功，服务端已确认。"
@@ -129,9 +153,10 @@ object CheckinController {
 
     fun cancel() { captcha.cancel() }
 
-    /** Called only by the debug instrumentation helper; production has no hook. */
-    internal fun useSyntheticClient(value: PyObject?) {
+    /** Called only by the instrumentation helper; production APK has no synthetic transport. */
+    internal fun useSyntheticClient(value: CheckinBackend?) {
         check(!busy)
+        if (synthetic) client?.close()
         client = value
         synthetic = value != null
         username = ""; password = ""; remember = false; pending = false

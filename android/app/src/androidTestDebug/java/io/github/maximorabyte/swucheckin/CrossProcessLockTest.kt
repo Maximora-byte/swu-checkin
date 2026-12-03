@@ -12,6 +12,9 @@ import android.os.Messenger
 import android.os.Process
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.maximorabyte.swucheckin.bindings.debugLockHold
+import io.github.maximorabyte.swucheckin.bindings.debugLockRelease
+import io.github.maximorabyte.swucheckin.bindings.debugLockTryOnce
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,7 +28,6 @@ class CrossProcessLockTest {
     @Test fun lockIsSharedAndProcessDeathReleasesIt() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val path = context.noBackupFilesDir.resolve("cross-process.lock").absolutePath
-        val module = PythonRuntime.instance(context).getModule("android_lock_probe")
         val connected = CountDownLatch(1)
         val disconnected = CountDownLatch(1)
         var remote: Messenger? = null
@@ -57,21 +59,21 @@ class CrossProcessLockTest {
                 assertTrue("lock owner is not a distinct process", remotePid > 0 && remotePid != Process.myPid())
                 return acquired
             }
-            assertTrue(module.callAttr("hold", path).toBoolean())
+            assertTrue(debugLockHold(path))
             assertFalse("remote process bypassed held lock", request(1))
-            module.callAttr("release")
+            debugLockRelease()
             assertTrue("remote process could not acquire released lock", request(2))
-            assertFalse("main process bypassed remote lock", module.callAttr("try_once", path).toBoolean())
+            assertFalse("main process bypassed remote lock", debugLockTryOnce(path))
             assertTrue(request(3)) // Kill only the synthetic :lockprobe process.
             assertTrue("lock owner did not die", disconnected.await(30, TimeUnit.SECONDS))
             var released = false
             for (attempt in 1..50) {
-                if (module.callAttr("try_once", path).toBoolean()) { released = true; break }
+                if (debugLockTryOnce(path)) { released = true; break }
                 Thread.sleep(100)
             }
             assertTrue("OS lock survived owner process death", released)
         } finally {
-            module.callAttr("release")
+            debugLockRelease()
             context.unbindService(connection)
         }
     }
