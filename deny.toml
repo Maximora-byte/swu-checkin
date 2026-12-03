@@ -44,6 +44,52 @@ allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 name = "slint-build"
 allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 
+# Exact versions audited for the W1-C desktop spike.
+[[licenses.exceptions]]
+name = "i-slint-backend-selector"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-backend-winit"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-common"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-compiler"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-core"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-core-macros"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-renderer-skia"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "i-slint-renderer-software"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+name = "slint-macros"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
 [bans]
 # When adding the Task 12 spike and Task 16 UI, audit locked i-slint-*
 # packages individually before granting package-specific royalty-free exceptions.
