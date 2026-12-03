@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::api_models::{ApiSchemaError, parse_coordinate};
+use crate::api_models::{ApiSchemaError, DormitorySchemaError, parse_coordinate};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Coordinates {
@@ -18,6 +18,7 @@ pub struct Coordinates {
 pub struct CampusBounds {
     pub name: &'static str,
     pub district: &'static str,
+    pub viewbox: &'static str,
     min_lat: f64,
     max_lat: f64,
     min_lon: f64,
@@ -34,6 +35,7 @@ impl CampusBounds {
 pub const BEIBEI_CAMPUS: CampusBounds = CampusBounds {
     name: "beibei",
     district: "北碚",
+    viewbox: "106.38,29.86,106.47,29.78",
     min_lat: 29.78,
     max_lat: 29.86,
     min_lon: 106.38,
@@ -42,6 +44,7 @@ pub const BEIBEI_CAMPUS: CampusBounds = CampusBounds {
 pub const RONGCHANG_CAMPUS: CampusBounds = CampusBounds {
     name: "rongchang",
     district: "荣昌",
+    viewbox: "105.55,29.44,105.63,29.37",
     min_lat: 29.37,
     max_lat: 29.44,
     min_lon: 105.55,
@@ -317,6 +320,62 @@ pub fn fetch_map_json(
         MapProvider::Nominatim => "https://nominatim.openstreetmap.org/search",
     };
     fetch_map_json_at(endpoint, parameters, timeout)
+}
+
+/// Resolve dormitory coordinates via optional Amap API key or zero-config Nominatim.
+pub fn resolve_dormitory_coordinates(
+    building: &str,
+    timeout: std::time::Duration,
+    amap_api_key: Option<&str>,
+) -> Result<Coordinates, DormitorySchemaError> {
+    let cleaned = building.trim();
+    if cleaned.is_empty() {
+        return Err(DormitorySchemaError);
+    }
+    let (queries, bounds, tokens) = build_dormitory_queries(cleaned);
+    if tokens.is_empty() {
+        return Err(DormitorySchemaError);
+    }
+    let env_key = if amap_api_key.is_none() {
+        std::env::var("SWUDK_AMAP_KEY").ok()
+    } else {
+        None
+    };
+    let resolved_key = amap_api_key
+        .or(env_key.as_deref())
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+
+    if let Some(key) = resolved_key
+        && let Ok(payload) = fetch_map_json(
+            MapProvider::Amap,
+            &[("key", key), ("address", cleaned), ("city", "重庆")],
+            timeout,
+        )
+        && let Some(coords) = select_amap_candidate(cleaned, &payload)
+    {
+        return Ok(coords);
+    }
+
+    for query in &queries {
+        if let Ok(payload) = fetch_map_json(
+            MapProvider::Nominatim,
+            &[
+                ("q", query.as_str()),
+                ("format", "jsonv2"),
+                ("limit", "5"),
+                ("countrycodes", "cn"),
+                ("viewbox", bounds.viewbox),
+                ("bounded", "1"),
+            ],
+            timeout,
+        ) && let Some(coords) = select_nominatim_candidate(cleaned, &payload)
+        {
+            return Ok(coords);
+        }
+    }
+
+    Err(DormitorySchemaError)
 }
 
 fn fetch_map_json_at(

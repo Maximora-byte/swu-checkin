@@ -59,6 +59,7 @@ pub fn parse_coordinate(value: &Value, minimum: f64, maximum: f64) -> Result<f64
     }
 }
 
+#[derive(Clone, Eq, PartialEq)]
 pub struct StudentProfile {
     pub student_id: String,
 }
@@ -71,11 +72,13 @@ impl StudentProfile {
     }
 }
 
+#[derive(Clone)]
 pub struct DormitoryAddress {
     pub building: String,
     pub room: String,
 }
 
+#[derive(Clone)]
 pub struct DormitoryInfo {
     pub latitude: f64,
     pub longitude: f64,
@@ -164,15 +167,24 @@ impl JsonId {
     }
 }
 
+#[derive(Clone)]
 pub struct Transition {
     pub record_id: Option<JsonId>,
     pub form_id: Option<JsonId>,
     pub checkin_status: String,
 }
 
+#[derive(Clone)]
 pub struct PendingTransition {
     pub record_id: JsonId,
     pub form_id: JsonId,
+}
+
+#[derive(Clone)]
+pub struct CheckinSubmission {
+    pub student: StudentProfile,
+    pub dormitory: DormitoryInfo,
+    pub transition: PendingTransition,
 }
 
 impl Transition {
