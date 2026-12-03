@@ -1378,6 +1378,12 @@ dependencies = [
 [[package]]
 name = "swu-ocr"
 version = "2.4.1"
+dependencies = [
+ "libc",
+ "sha2",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "swu-platform"
