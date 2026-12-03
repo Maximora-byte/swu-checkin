@@ -5065,6 +5065,7 @@ dependencies = [
  "serde_json",
  "swu-core",
  "swu-notify",
+ "swu-ocr",
  "swu-platform",
  "tempfile",
 ]
@@ -5097,6 +5098,7 @@ dependencies = [
  "slint",
  "slint-build",
  "swu-core",
+ "swu-ocr",
  "swu-platform",
  "tempfile",
  "windows 0.62.2",

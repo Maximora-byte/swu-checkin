@@ -25,6 +25,48 @@ use crate::errors::{DesktopError, DesktopErrorCode};
 pub const STATUS_SAVE_WARNING: &str =
     "签到结果已返回，但本地状态未能保存。请查看本次结果，勿盲目重复提交。";
 
+/// Deterministic 100x40 grayscale PNG encoded with Pillow `Image.new("L", (100, 40), 255)`.
+const SYNTHETIC_WHITE_100X40_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x64, 0x00, 0x00, 0x00, 0x28, 0x08, 0x00, 0x00, 0x00, 0x00, 0x2D, 0x13, 0x00,
+    0x9F, 0x00, 0x00, 0x00, 0x3B, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0xED, 0xD0, 0x31, 0x0D, 0x00,
+    0x20, 0x00, 0xC0, 0x30, 0xC0, 0xBF, 0x67, 0xD0, 0xD0, 0x03, 0x0E, 0xB2, 0x1A, 0x58, 0xB2, 0xB9,
+    0xC7, 0x7D, 0xEB, 0x41, 0x63, 0x14, 0x21, 0xED, 0x22, 0xED, 0x22, 0xED, 0x22, 0xED, 0x22, 0xED,
+    0x22, 0xED, 0x22, 0xED, 0x22, 0xED, 0x22, 0xED, 0x22, 0xED, 0x22, 0xED, 0x22, 0xFF, 0xEC, 0x3A,
+    0x3F, 0x4F, 0x01, 0x4F, 0x16, 0xAB, 0x15, 0x4E, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+    0xAE, 0x42, 0x60, 0x82,
+];
+
+/// Resolve the default local OCR provider without triggering ORT loading until first captcha solve.
+pub(crate) fn default_desktop_captcha_provider() -> Option<Arc<dyn CaptchaProvider>> {
+    swu_ocr::OcrEngine::from_default_location()
+        .ok()
+        .map(|engine| Arc::new(engine) as Arc<dyn CaptchaProvider>)
+}
+
+/// Exercise local OCR inference during `--self-test` when bundled assets exist or `SWU_OCR_DIR` is set.
+pub(crate) fn default_ocr_self_test() -> Result<(), ()> {
+    let explicit_dir =
+        std::env::var_os("SWU_OCR_DIR").is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+    eval_ocr_self_test(explicit_dir, swu_ocr::OcrEngine::from_default_location)
+}
+
+fn eval_ocr_self_test(
+    explicit_dir: bool,
+    loader: impl FnOnce() -> Result<swu_ocr::OcrEngine, swu_ocr::OcrError>,
+) -> Result<(), ()> {
+    match loader() {
+        Ok(engine) => {
+            let _ = engine
+                .classify(SYNTHETIC_WHITE_100X40_PNG)
+                .map_err(|_| ())?;
+            Ok(())
+        }
+        Err(swu_ocr::OcrError::AssetNotFound) if !explicit_dir => Ok(()),
+        Err(_) => Err(()),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OperationError {
     Desktop(DesktopError),
@@ -278,4 +320,37 @@ fn parse_last_run_record(raw: &str) -> Result<Option<(String, CheckinResult)>, (
     let result_json = serde_json::to_string(result_val).map_err(|_| ())?;
     let result = CheckinResult::from_json_str(&result_json).map_err(|_| ())?;
     Ok(Some((at.clone(), result)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use swu_ocr::{OcrConfig, OcrEngine, OcrError};
+
+    #[test]
+    fn ocr_self_test_allows_unbundled_default_absence_and_fails_closed_otherwise() {
+        assert_eq!(
+            eval_ocr_self_test(false, || Err(OcrError::AssetNotFound)),
+            Ok(())
+        );
+        assert_eq!(
+            eval_ocr_self_test(true, || Err(OcrError::AssetNotFound)),
+            Err(())
+        );
+        assert_eq!(
+            eval_ocr_self_test(false, || Err(OcrError::AssetIntegrity)),
+            Err(())
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = OcrConfig {
+            ort_dylib_path: Some(dir.path().join("missing.dll")),
+            model_path: dir.path().join("common_old.onnx"),
+            charset_path: dir.path().join("charset.json"),
+        };
+        std::fs::write(&config.model_path, b"not-onnx").unwrap();
+        std::fs::write(&config.charset_path, br#"["","a"]"#).unwrap();
+        let engine = OcrEngine::new(config).unwrap();
+        assert_eq!(eval_ocr_self_test(true, || Ok(engine)), Err(()));
+    }
 }

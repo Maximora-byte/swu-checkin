@@ -22,12 +22,18 @@ use crate::interactive::{self, expand_tilde, expand_tilde_with};
 
 static JITTER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Stage 2 OCR extension point.
-///
-/// Track 2 intentionally keeps `swu-cli` independent of `swu-ocr` (`--no-default-features`
-/// zero-OCR guarantee). Stage 2 can wire `#[cfg(feature = "ocr")]` here to return `swu_ocr::OcrEngine`.
+/// Resolve the compiled-in local OCR engine when the `ocr` feature is enabled.
 pub(crate) fn default_captcha_provider() -> Option<Arc<dyn CaptchaProvider>> {
-    None
+    #[cfg(feature = "ocr")]
+    {
+        swu_ocr::OcrEngine::from_default_location()
+            .ok()
+            .map(|engine| Arc::new(engine) as Arc<dyn CaptchaProvider>)
+    }
+    #[cfg(not(feature = "ocr"))]
+    {
+        None
+    }
 }
 
 pub(crate) fn default_history_path() -> Option<PathBuf> {

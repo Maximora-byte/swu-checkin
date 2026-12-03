@@ -20,6 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = { version = "=1.16.1", default-features = false, features = ["std", "compat-1-2", "backend-winit-x11", "renderer-software", "accessibility"] }
 swu-core = { path = "../swu-core" }
+swu-ocr = { path = "../swu-ocr" }
 swu-platform = { path = "../swu-platform" }
 tempfile = "3"
 

@@ -515,7 +515,11 @@ impl fmt::Debug for WindowsBackend {
 impl WindowsBackend {
     pub fn new() -> Result<Self, DesktopError> {
         let root = app_root()?;
-        Ok(Self::with_root(root))
+        let mut backend = Self::with_root(root);
+        backend.operations = backend
+            .operations
+            .with_captcha_provider(crate::operations::default_desktop_captcha_provider());
+        Ok(backend)
     }
 
     pub fn with_root(root: impl Into<PathBuf>) -> Self {
@@ -927,7 +931,7 @@ impl WindowsBackend {
     }
 
     pub fn self_test(&self) -> i32 {
-        self.self_test_with_ocr_hook(None)
+        self.self_test_with_ocr_hook(Some(&crate::operations::default_ocr_self_test))
     }
 
     pub fn self_test_with_ocr_hook(&self, ocr_hook: Option<&dyn Fn() -> Result<(), ()>>) -> i32 {
