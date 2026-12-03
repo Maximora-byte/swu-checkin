@@ -294,6 +294,11 @@ jobs:
         run: |
           cargo test --locked --workspace --all-targets
           cargo test --locked -p swu-core --features test-hooks --test readonly_client
+      - name: Verify the feature-gated offline CLI against the Python reference
+        run: |
+          cargo test --locked -p swu-cli --features contract-offline --all-targets
+          cargo build --locked -p swu-cli --features contract-offline
+          uv run --locked python scripts/contract/diff_cli.py --py-cmd "uv run --locked python -m swu_checkin.cli" --rs-cmd "${{ runner.os == 'Windows' && 'target/debug/swu-checkin.exe' || 'target/debug/swu-checkin' }}"
       - name: Check licenses, bans, sources and desktop dependency boundaries
         if: runner.os == 'Linux'
         run: |

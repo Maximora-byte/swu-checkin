@@ -8,11 +8,11 @@ use serde_json::Value;
 use swu_core::{status::CheckinStatus, time_utils::now_shanghai};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StatusStorageError;
+pub struct StatusStorageError(&'static str);
 
 impl fmt::Display for StatusStorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("本地状态文件无效或不可访问")
+        f.write_str(self.0)
     }
 }
 
@@ -33,6 +33,7 @@ pub struct StoredRunStatus {
 }
 
 const MAX_ATTEMPTS: usize = 10;
+const WRITE_ERROR: StatusStorageError = StatusStorageError("本地状态文件无效或不可访问");
 
 fn decimal(bytes: &[u8]) -> Option<u32> {
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
@@ -129,28 +130,48 @@ fn iso_datetime(s: &str) -> bool {
 }
 
 pub fn parse_run_status(value: &Value) -> Result<StoredRunStatus, StatusStorageError> {
-    let object = value.as_object().ok_or(StatusStorageError)?;
-    let date = value["date"].as_str().ok_or(StatusStorageError)?;
-    let rows = value["attempts"].as_array().ok_or(StatusStorageError)?;
-    let successful = value["successful"].as_bool().ok_or(StatusStorageError)?;
-    if object.len() != 3 || rows.len() > MAX_ATTEMPTS || iso_date(date).is_none() {
-        return Err(StatusStorageError);
+    let structure_error = StatusStorageError("本地状态文件结构无效");
+    let field_error = StatusStorageError("本地状态文件字段无效");
+    let record_error = StatusStorageError("本地状态记录无效");
+    let code_error = StatusStorageError("本地状态码无效");
+    let object = value.as_object().ok_or(structure_error)?;
+    if object.len() != 3
+        || !["date", "successful", "attempts"]
+            .iter()
+            .all(|k| object.contains_key(*k))
+    {
+        return Err(structure_error);
     }
+    let date = value["date"].as_str().ok_or(field_error)?;
+    let successful = value["successful"].as_bool().ok_or(field_error)?;
+    iso_date(date).ok_or(StatusStorageError("本地状态日期无效"))?;
+    let rows = value["attempts"]
+        .as_array()
+        .filter(|rows| rows.len() <= MAX_ATTEMPTS)
+        .ok_or(record_error)?;
     let mut attempts = Vec::with_capacity(rows.len());
     let mut any_success = false;
     for row in rows {
-        let at = row["at"].as_str().ok_or(StatusStorageError)?;
+        let fields = row.as_object().ok_or(record_error)?;
+        if fields.len() != 3
+            || !["at", "code", "message"]
+                .iter()
+                .all(|k| fields.contains_key(*k))
+        {
+            return Err(record_error);
+        }
         let status = row["code"]
             .as_u64()
             .and_then(|n| u8::try_from(n).ok())
             .and_then(CheckinStatus::from_code)
-            .ok_or(StatusStorageError)?;
-        if row.as_object().is_none_or(|o| o.len() != 3)
-            || status == CheckinStatus::ProbePending
-            || row["message"].as_str() != Some(status.message())
-            || !iso_datetime(at)
-        {
-            return Err(StatusStorageError);
+            .filter(|s| *s != CheckinStatus::ProbePending)
+            .ok_or(code_error)?;
+        let at = row["at"].as_str().ok_or(record_error)?;
+        if row["message"].as_str() != Some(status.message()) {
+            return Err(record_error);
+        }
+        if !iso_datetime(at) {
+            return Err(StatusStorageError("本地状态时间无效"));
         }
         any_success |= status.is_successful_checkin();
         attempts.push(StoredAttempt {
@@ -160,7 +181,7 @@ pub fn parse_run_status(value: &Value) -> Result<StoredRunStatus, StatusStorageE
         });
     }
     if successful != any_success {
-        return Err(StatusStorageError);
+        return Err(StatusStorageError("本地状态成功标记不一致"));
     }
     Ok(StoredRunStatus {
         date: date.into(),
@@ -173,9 +194,10 @@ pub fn load_run_status(path: &Path) -> Result<Option<StoredRunStatus>, StatusSto
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(StatusStorageError),
+        Err(_) => return Err(StatusStorageError("无法读取本地状态文件")),
     };
-    let value = serde_json::from_slice(&bytes).map_err(|_| StatusStorageError)?;
+    let value =
+        serde_json::from_slice(&bytes).map_err(|_| StatusStorageError("无法读取本地状态文件"))?;
     parse_run_status(&value).map(Some)
 }
 
@@ -183,7 +205,7 @@ pub fn load_run_status(path: &Path) -> Result<Option<StoredRunStatus>, StatusSto
 /// document by rename also lets an independent notifier read during a write.
 pub fn record_run_status(path: &Path, status: CheckinStatus) -> Result<(), StatusStorageError> {
     if status == CheckinStatus::ProbePending {
-        return Err(StatusStorageError);
+        return Err(StatusStorageError("本地状态码无效"));
     }
     let now = now_shanghai();
     let date = now.date_naive().to_string();
@@ -220,23 +242,23 @@ pub fn record_run_status(path: &Path, status: CheckinStatus) -> Result<(), Statu
         use std::os::unix::fs::DirBuilderExt;
         dirs.mode(0o700);
     }
-    dirs.create(parent).map_err(|_| StatusStorageError)?;
+    dirs.create(parent).map_err(|_| WRITE_ERROR)?;
     let mut temp = tempfile::Builder::new()
         .prefix(".status.")
         .tempfile_in(parent)
-        .map_err(|_| StatusStorageError)?;
+        .map_err(|_| WRITE_ERROR)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         temp.as_file()
             .set_permissions(fs::Permissions::from_mode(0o640))
-            .map_err(|_| StatusStorageError)?;
+            .map_err(|_| WRITE_ERROR)?;
     }
-    serde_json::to_writer(temp.as_file_mut(), &payload).map_err(|_| StatusStorageError)?;
+    serde_json::to_writer(temp.as_file_mut(), &payload).map_err(|_| WRITE_ERROR)?;
     let newline: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
-    temp.write_all(newline).map_err(|_| StatusStorageError)?;
-    temp.as_file().sync_all().map_err(|_| StatusStorageError)?;
-    temp.persist(path).map_err(|_| StatusStorageError)?;
+    temp.write_all(newline).map_err(|_| WRITE_ERROR)?;
+    temp.as_file().sync_all().map_err(|_| WRITE_ERROR)?;
+    temp.persist(path).map_err(|_| WRITE_ERROR)?;
     Ok(())
 }
 
