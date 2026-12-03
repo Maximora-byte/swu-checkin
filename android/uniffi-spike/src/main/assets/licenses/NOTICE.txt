@@ -1,0 +1,9 @@
+This offline prototype includes unmodified UniFFI 0.29.5 components, copyright
+Mozilla and other UniFFI contributors. These components are provided under the
+Mozilla Public License, version 2.0. Corresponding source for the exact release:
+https://github.com/mozilla/uniffi-rs/tree/856f77b6fdf78fae45bc3c394499df60f8cc5851
+The MPL text accompanies this notice in UniFFI-MPL-2.0.txt.
+
+JNA 5.17.0 is distributed here under the Apache License, version 2.0.
+Its bundled native dispatch code includes libffi. See Apache-2.0.txt,
+JNA-NOTICE.txt, and libffi-LICENSE.txt.

@@ -1,0 +1,64 @@
+name: Android UniFFI spike
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/swu-android-ffi/**"
+      - "android/uniffi-spike/**"
+      - "android/settings.gradle.kts"
+      - ".github/workflows/android-uniffi-spike.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - name: Prepare Rust, SDK and NDK
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.89.0 --profile minimal --target aarch64-linux-android,x86_64-linux-android
+          cargo install --locked --version 4.1.2 cargo-ndk
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;google_apis_ps16k;x86_64' </dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Verify Gradle wrapper and license boundary
+        run: |
+          echo '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+          cargo tree --locked --all-features --target all -p swu-android-ffi --format '{p}' --prefix none > "$RUNNER_TEMP/ffi-crates"
+          if grep -Eq '^(swu-ocr|ort|ort-sys|slint|i-slint-[^ ]*) ' "$RUNNER_TEMP/ffi-crates"; then exit 1; fi
+      - name: Build APKs and inspect packaged ELF segments
+        run: |
+          python3 android/uniffi-spike/verify.py build
+          python3 android/uniffi-spike/verify.py verify
+      - name: Run Kotlin callback on a 16 KiB Android device
+        run: |
+          image='system-images;android-35;google_apis_ps16k;x86_64'
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name local-callback --package "$image" --force
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd local-callback -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap '"$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true' EXIT
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 180s adb -s emulator-5554 wait-for-device
+          timeout 240s bash -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          python3 android/uniffi-spike/verify.py instrument --serial emulator-5554
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: android-uniffi-16k-${{ env.REVISION }}
+          path: |
+            android/uniffi-spike/build/outputs/apk/debug/*.apk
+            android/uniffi-spike/build/outputs/apk/androidTest/debug/*.apk
+            android/uniffi-spike/build/reports/spike/
+          if-no-files-found: error
+          retention-days: 14

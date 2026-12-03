@@ -13,4 +13,8 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "SWUCheckinAndroid"
-include(":app")
+if (providers.gradleProperty("uniffiSpike").orNull == "true") {
+    include(":uniffi-spike")
+} else {
+    include(":app")
+}
