@@ -11,6 +11,7 @@ pub mod identity;
 pub mod login;
 pub mod models;
 pub mod oauth_flow;
+pub mod service;
 pub mod status;
 pub mod time_utils;
 
