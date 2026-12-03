@@ -64,10 +64,3 @@ shasum -a 256 -c binary.sha256
 仓库的全目标审计还会检查 winit 在非 macOS 的 Apple 目标引用的 Skia 渲染器。许可策略将八个 `i-slint-*` 包和 `slint-macros` 的例外固定到 1.16.1。升级前须重新锁定、审计实际依赖图及许可，并复测界面。
 
 该样机仍需上述原生环境实测。M1 门禁报告由后续 W3-B 汇总。
-## 本轮实测
-
-| 环境 | 实测结果 |
-| --- | --- |
-| Windows x86_64，Rust 1.89.0 | 工作区格式、锁定依赖检查、全目标 Clippy 严格检查和样机单元测试通过。release 单文件 7,187,968 字节（6.86 MiB），运行该文件的 `--smoke-check` 返回 0。 |
-| Linux，cargo-deny 0.22.2 | 全目标工作区的 `licenses`、`bans`、`sources` 分别通过。完整检查因三个已有依赖告警返回 1：`chrono 0.4.45`（RUSTSEC-2026-0543）、`chrono-tz 0.10.4`（RUSTSEC-2026-0555）、已撤回的 `pin-project-lite 0.2.18`。三个版本均来自基线 `51e5976`。 |
-| 原生桌面交互 | Windows IME、DPI、Narrator，以及 macOS 15 构建、包体、IME、缩放和 VoiceOver 均待实机验收。 |
