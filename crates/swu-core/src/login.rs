@@ -14,6 +14,7 @@ use url::Url;
 
 use crate::auth::{AuthError, AuthFailureReason};
 use crate::des::des_encrypt_pair;
+use crate::html_dom::HtmlDocument;
 use crate::identity::{choose_identity_code, identity_selection_data};
 use crate::oauth_flow::{
     AuthRedirectTarget, CAS_LOGIN_ENTRY_URL, OAuthDiscoveryDetail, OAuthDiscoveryError, OAuthFlow,
@@ -33,6 +34,48 @@ pub const MAX_AUTH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const CREDENTIAL_REJECTION_MARKERS: &[&str] =
     &["用户名或密码", "账号或密码", "用户名密码错误", "密码错误"];
 const CAPTCHA_REJECTION_MARKERS: &[&str] = &["验证码错误", "验证码不正确", "validateCode"];
+const DEBUG_DIAG_MARKERS: &[&str] = &[
+    "验证失败",
+    "动态口令",
+    "验证码",
+    "用户名或密码",
+    "密码错误",
+    "无效密码",
+    "账号",
+    "锁定",
+    "冻结",
+    "超时",
+    "过期",
+    "失效",
+    "身份",
+    "请选择",
+    "identityDefault",
+    "defaultCodes",
+    "安全",
+    "风险",
+    "异常",
+    "非法",
+    "短信",
+    "手机",
+    "邮箱",
+    "绑定",
+    "修改密码",
+    "弱密码",
+    "首次登录",
+    "重新登录",
+    "返回至登录页面",
+    "Cookie",
+    "Session",
+    "AMAuthCookie",
+    "location.href",
+    "window.location",
+    "error",
+    "Error",
+    "failed",
+    "Failure",
+    "Forbidden",
+    "Blocked",
+];
 
 fn debug_auth_enabled() -> bool {
     std::env::var_os("SWUDK_DEBUG_CREDENTIALS").as_deref() == Some(OsStr::new("1"))
@@ -42,6 +85,50 @@ fn debug_auth_log(message: &str) {
     if debug_auth_enabled() {
         eprintln!("[DEBUG] {message}");
     }
+}
+
+fn sanitize_html_ident(raw: &str) -> &str {
+    if !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    {
+        raw
+    } else {
+        "<non-ident>"
+    }
+}
+
+fn describe_unexpected_auth_page(html: &str) -> String {
+    let dom = HtmlDocument::parse_document(html);
+    let form_names: Vec<&str> = dom
+        .elements()
+        .filter(|el| el.tag_name() == "form")
+        .filter_map(|el| el.attr("name").map(sanitize_html_ident))
+        .take(8)
+        .collect();
+    let input_keys: Vec<String> = dom
+        .elements()
+        .filter(|el| el.tag_name() == "input")
+        .filter_map(|el| {
+            let name = el.attr("name").map(sanitize_html_ident);
+            let id = el.attr("id").map(sanitize_html_ident);
+            match (name, id) {
+                (Some(n), Some(i)) if n != i => Some(format!("{n}#{i}")),
+                (Some(n), _) => Some(n.to_owned()),
+                (None, Some(i)) => Some(format!("#{i}")),
+                (None, None) => None,
+            }
+        })
+        .take(24)
+        .collect();
+    let markers: Vec<&str> = DEBUG_DIAG_MARKERS
+        .iter()
+        .copied()
+        .filter(|marker| html.contains(marker))
+        .collect();
+    format!("forms={form_names:?} inputs={input_keys:?} markers={markers:?}")
 }
 
 fn describe_redirect_target(base_url: &str, status: u16, location: Option<&str>) -> String {
@@ -504,14 +591,24 @@ impl AuthHttpSession for ReqwestAuthSession {
             "POST" => self.client.post(parsed_url.clone()),
             _ => return Err(AuthSessionError::Network),
         };
-        let mut sent_cookies = 0usize;
+        let mut sent_cookie_names: Vec<String> = Vec::new();
         if let Some(cookie_value) = self.cookies.cookie_header(&parsed_url)
             && let Ok(mut hv) = HeaderValue::from_str(&cookie_value)
         {
-            sent_cookies = cookie_value.split(';').count();
+            sent_cookie_names = cookie_value
+                .split(';')
+                .filter_map(|pair| {
+                    pair.trim()
+                        .split_once('=')
+                        .map(|(name, _)| name.trim())
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect();
             hv.set_sensitive(true);
             builder = builder.header(COOKIE, hv);
         }
+        let sent_cookies = sent_cookie_names.len();
         if let Some(form) = &request.form {
             builder = builder.form(form);
         }
@@ -519,9 +616,16 @@ impl AuthHttpSession for ReqwestAuthSession {
         let status = response.status().as_u16();
         let response_url = response.url().as_str().to_owned();
         let mut set_cookies = 0usize;
+        let mut set_cookie_names: Vec<String> = Vec::new();
         for header in response.headers().get_all(SET_COOKIE) {
             if let Ok(raw) = header.to_str() {
                 set_cookies += 1;
+                if let Some((name, _)) = raw.split(';').next().unwrap_or("").split_once('=') {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        set_cookie_names.push(trimmed.to_owned());
+                    }
+                }
                 self.cookies.store_from_header(response.url(), raw);
             }
         }
@@ -547,11 +651,13 @@ impl AuthHttpSession for ReqwestAuthSession {
         }
         if debug_auth_enabled() {
             eprintln!(
-                "[DEBUG] auth_http method={} {} sent_cookies={} set_cookies={} body_bytes={} ce={} loc={}",
+                "[DEBUG] auth_http method={} {} sent_cookies={} sent_names={:?} set_cookies={} set_names={:?} body_bytes={} ce={} loc={}",
                 request.method,
                 describe_auth_response(status, &response_url),
                 sent_cookies,
+                sent_cookie_names,
                 set_cookies,
+                set_cookie_names,
                 body.len(),
                 has_content_encoding,
                 describe_redirect_target(&response_url, status, location.as_deref())
@@ -853,6 +959,17 @@ pub fn authenticate_token_with_session(
         ));
         let form_data =
             build_login_form_data(&flow, &encrypted_username, &encrypted_password, &code);
+        debug_auth_log(&format!(
+            "login_form_lens id1={} id2={} goto={} sun={} random={} captcha_len={}",
+            encrypted_username.len(),
+            encrypted_password.len(),
+            flow.goto_value().len(),
+            flow.hidden_fields
+                .get("SunQueryParamsString")
+                .map_or(0, String::len),
+            flow.code_random.len(),
+            code.len()
+        ));
         let resp = session_post(session, &flow.form_action, form_data)?;
         let resp = follow_trusted_auth_redirects(session, resp, 8)?;
         debug_auth_log(&format!(
@@ -898,11 +1015,18 @@ pub fn authenticate_token_with_session(
 
     // Step 6: Extract and transform CAS ticket.
     let ticket_st = extract_ticket_from_url(&response.url).ok_or_else(|| {
-        debug_auth_log(&format!(
-            "步骤 6 未提取到票据: {} body_bytes={}",
-            describe_auth_response(response.status, &response.url),
-            response.body.len()
-        ));
+        if debug_auth_enabled() {
+            debug_auth_log(&format!(
+                "步骤 6 未提取到票据: {} body_bytes={}",
+                describe_auth_response(response.status, &response.url),
+                response.body.len()
+            ));
+            let body_text = String::from_utf8_lossy(&response.body);
+            debug_auth_log(&format!(
+                "步骤 6 页面摘要: {}",
+                describe_unexpected_auth_page(&body_text)
+            ));
+        }
         AuthError::from(AuthFailureReason::TicketFailed)
     })?;
     let ticket_cd = transform_ticket(&ticket_st);
@@ -1082,6 +1206,36 @@ mod tests {
                 Some("/cas/login?ticket=SECRET-TICKET")
             ),
             "invalid"
+        );
+    }
+
+    #[test]
+    fn describe_unexpected_auth_page_summarizes_structure_without_leaking_values() {
+        let html = r#"
+            <html><body>
+                <p>SECRET_USER_PII_DO_NOT_LEAK 验证失败，请检查安全风险</p>
+                <form name="Login" action="/am/UI/Login">
+                    <input type="hidden" name="IDToken1" value="SECRET_VALUE_12345">
+                    <input type="hidden" id="challengeId" value="SECRET_CHALLENGE_TOKEN">
+                    <input type="text" name="bad ident space" value="SECRET_BAD_IDENT">
+                </form>
+            </body></html>
+        "#;
+        let summary = describe_unexpected_auth_page(html);
+        assert!(summary.contains(r#"forms=["Login"]"#), "summary={summary}");
+        assert!(
+            summary.contains(r#""IDToken1""#)
+                && summary.contains(r##""#challengeId""##)
+                && summary.contains(r#""<non-ident>""#),
+            "summary={summary}"
+        );
+        assert!(
+            summary.contains("验证失败") && summary.contains("安全") && summary.contains("风险"),
+            "summary={summary}"
+        );
+        assert!(
+            !summary.contains("SECRET_"),
+            "summary leaked value: {summary}"
         );
     }
 }
