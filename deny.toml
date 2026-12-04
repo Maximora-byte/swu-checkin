@@ -137,6 +137,13 @@ name = "slint-macros"
 version = "=1.16.1"
 allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 
+# Build-time transitive dependency of i-slint-compiler -> image -> ravif -> rav1e
+# (OSI-approved, FSF-free University of Illinois/NCSA Open Source License).
+[[licenses.exceptions]]
+name = "libfuzzer-sys"
+version = "=0.4.13"
+allow = ["NCSA"]
+
 [bans]
 # When adding the Task 12 spike and Task 16 UI, audit locked i-slint-*
 # packages individually before granting package-specific royalty-free exceptions.
