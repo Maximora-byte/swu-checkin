@@ -1,11 +1,13 @@
 //! SWU unified-identity login: OAuth/CAS discovery, captcha, and token exchange.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::Read;
 use std::time::Duration;
 
-use reqwest::blocking::Client;
+use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
+use reqwest::blocking::{Client, ClientBuilder};
 use reqwest::header::{COOKIE, HeaderValue, LOCATION, SET_COOKIE};
 use serde_json::Value;
 use url::Url;
@@ -16,20 +18,37 @@ use crate::identity::{choose_identity_code, identity_selection_data};
 use crate::oauth_flow::{
     AuthRedirectTarget, CAS_LOGIN_ENTRY_URL, OAuthDiscoveryDetail, OAuthDiscoveryError, OAuthFlow,
     TRUSTED_SWU_HOSTS, build_cas_callback_url, build_idm_authorize_url, build_login_form_data,
-    discover_federated_cas_login_url, extract_ticket_from_url, parse_login_form,
-    resolve_auth_chain_hop, resolve_legacy_idm_login_redirect, resolve_trusted_redirect,
-    validate_cas_callback_response, validate_cas_login_url, validate_idm_login_response,
-    validate_idm_login_url, validate_oauth_authorize_url, validate_trusted_swu_url,
+    describe_auth_response, discover_federated_cas_login_url, extract_ticket_from_url,
+    parse_login_form, resolve_auth_chain_hop, resolve_legacy_idm_login_redirect,
+    resolve_trusted_redirect, validate_cas_callback_response, validate_cas_login_url,
+    validate_idm_login_response, validate_idm_login_url, validate_oauth_authorize_url,
+    validate_trusted_swu_url,
 };
 
 pub const TOKEN_EXCHANGE_URL: &str =
     "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token";
+pub const AUTH_USER_AGENT: &str = concat!("swu-checkin/", env!("CARGO_PKG_VERSION"));
 pub const MAX_CAPTCHA_BYTES: usize = 1024 * 1024;
 pub const MAX_AUTH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 const CREDENTIAL_REJECTION_MARKERS: &[&str] =
     &["用户名或密码", "账号或密码", "用户名密码错误", "密码错误"];
-const CAPTCHA_REJECTION_MARKERS: &[&str] = &["验证码错误", "验证码不正确", "validateCode"];
+const CAPTCHA_REJECTION_MARKERS: &[&str] = &[
+    "验证码错误",
+    "验证码不正确",
+    "动态口令验证失败",
+    "validateCode",
+];
+
+fn debug_auth_enabled() -> bool {
+    std::env::var_os("SWUDK_DEBUG_CREDENTIALS").as_deref() == Some(OsStr::new("1"))
+}
+
+fn debug_auth_log(message: &str) {
+    if debug_auth_enabled() {
+        eprintln!("[DEBUG] {message}");
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaptchaProviderError;
@@ -117,6 +136,7 @@ struct StoredCookie {
     host_only: bool,
     path: String,
     secure: bool,
+    expires_at: Option<DateTime<Utc>>,
 }
 
 impl fmt::Debug for SessionCookieJar {
@@ -161,8 +181,124 @@ fn domain_matches(request_host: &str, cookie_domain: &str, host_only: bool) -> b
         .is_some()
 }
 
+fn is_cookie_date_delimiter(b: u8) -> bool {
+    b == b'\t'
+        || (0x20..=0x2F).contains(&b)
+        || (0x3B..=0x40).contains(&b)
+        || (0x5B..=0x60).contains(&b)
+        || (0x7B..=0x7E).contains(&b)
+}
+
+fn parse_cookie_time(token: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = token.split(':');
+    let h_str = parts.next()?;
+    let m_str = parts.next()?;
+    let s_str = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let is_two_digits =
+        |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !is_two_digits(h_str) || !is_two_digits(m_str) || !is_two_digits(s_str) {
+        return None;
+    }
+    let h: u32 = h_str.parse().ok()?;
+    let m: u32 = m_str.parse().ok()?;
+    let s: u32 = s_str.parse().ok()?;
+    if h > 23 || m > 59 || s > 59 {
+        return None;
+    }
+    Some((h, m, s))
+}
+
+fn parse_cookie_month(token: &str) -> Option<u32> {
+    if token.len() < 3 || !token.is_ascii() {
+        return None;
+    }
+    match token[..3].to_ascii_lowercase().as_str() {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+/// Parse an RFC 6265 §5.1.1 cookie `Expires` date string into UTC.
+fn parse_cookie_expires(raw: &str) -> Option<DateTime<Utc>> {
+    let mut time: Option<(u32, u32, u32)> = None;
+    let mut day: Option<u32> = None;
+    let mut month: Option<u32> = None;
+    let mut year: Option<i32> = None;
+
+    for token in raw
+        .split(|c: char| c.is_ascii() && is_cookie_date_delimiter(c as u8))
+        .filter(|t| !t.is_empty())
+    {
+        if time.is_none()
+            && let Some(parsed) = parse_cookie_time(token)
+        {
+            time = Some(parsed);
+            continue;
+        }
+        if day.is_none()
+            && (1..=2).contains(&token.len())
+            && token.bytes().all(|b| b.is_ascii_digit())
+        {
+            let d: u32 = token.parse().ok()?;
+            if (1..=31).contains(&d) {
+                day = Some(d);
+                continue;
+            }
+        }
+        if month.is_none()
+            && let Some(m) = parse_cookie_month(token)
+        {
+            month = Some(m);
+            continue;
+        }
+        if year.is_none()
+            && (token.len() == 2 || token.len() == 4)
+            && token.bytes().all(|b| b.is_ascii_digit())
+        {
+            let mut y: i32 = token.parse().ok()?;
+            if token.len() == 2 {
+                if (70..=99).contains(&y) {
+                    y += 1900;
+                } else {
+                    y += 2000;
+                }
+            }
+            if y >= 1601 {
+                year = Some(y);
+            }
+        }
+    }
+
+    let (hour, minute, second) = time?;
+    Utc.with_ymd_and_hms(year?, month?, day?, hour, minute, second)
+        .single()
+}
+
 impl SessionCookieJar {
     pub fn store_from_header(&mut self, request_url: &Url, header_value: &str) {
+        self.store_from_header_at(request_url, header_value, Utc::now());
+    }
+
+    pub fn store_from_header_at(
+        &mut self,
+        request_url: &Url,
+        header_value: &str,
+        now: DateTime<Utc>,
+    ) {
         let Some(request_host) = request_url.host_str() else {
             return;
         };
@@ -184,7 +320,8 @@ impl SessionCookieJar {
         let mut host_only = true;
         let mut path = default_cookie_path(request_url.path());
         let mut secure = false;
-        let mut expired = false;
+        let mut max_age: Option<i64> = None;
+        let mut expires_attr: Option<DateTime<Utc>> = None;
 
         for attr in parts {
             let trimmed = attr.trim();
@@ -213,12 +350,26 @@ impl SessionCookieJar {
                 } else {
                     return;
                 }
-            } else if key.eq_ignore_ascii_case("max-age")
-                && val.parse::<i64>().is_ok_and(|secs| secs <= 0)
+            } else if key.eq_ignore_ascii_case("max-age") {
+                if let Ok(secs) = val.parse::<i64>() {
+                    max_age = Some(secs);
+                }
+            } else if key.eq_ignore_ascii_case("expires")
+                && let Some(parsed) = parse_cookie_expires(val)
             {
-                expired = true;
+                expires_attr = Some(parsed);
             }
         }
+
+        // RFC 6265 §5.3: Max-Age takes precedence over Expires.
+        let effective_expiry = match max_age {
+            Some(secs) => {
+                let clamped = secs.clamp(-315_360_000_000, 315_360_000_000);
+                Some(now + ChronoDuration::seconds(clamped))
+            }
+            None => expires_attr,
+        };
+        let expired = effective_expiry.is_some_and(|exp| exp <= now);
 
         self.cookies.retain(|c| {
             !(c.name == name && c.domain.eq_ignore_ascii_case(&domain) && c.path == path)
@@ -231,22 +382,33 @@ impl SessionCookieJar {
                 host_only,
                 path,
                 secure,
+                expires_at: effective_expiry,
             });
         }
     }
 
     pub fn cookie_header(&self, url: &Url) -> Option<String> {
+        self.cookie_header_at(url, Utc::now())
+    }
+
+    pub fn cookie_header_at(&self, url: &Url, now: DateTime<Utc>) -> Option<String> {
         let host = url.host_str()?;
         let is_https = url.scheme() == "https";
         let req_path = url.path();
-        let pairs: Vec<String> = self
+        let mut matched: Vec<&StoredCookie> = self
             .cookies
             .iter()
             .filter(|c| {
                 (!c.secure || is_https)
+                    && c.expires_at.is_none_or(|exp| exp > now)
                     && domain_matches(host, &c.domain, c.host_only)
                     && path_matches(req_path, &c.path)
             })
+            .collect();
+        // RFC 6265 §5.4: more specific cookie paths come first, preserving creation order for ties.
+        matched.sort_by_key(|a| std::cmp::Reverse(a.path.len()));
+        let pairs: Vec<String> = matched
+            .into_iter()
             .map(|c| format!("{}={}", c.name, c.value))
             .collect();
         (!pairs.is_empty()).then(|| pairs.join("; "))
@@ -311,15 +473,19 @@ pub struct ReqwestAuthSession {
     cookies: SessionCookieJar,
 }
 
+fn configure_auth_client_builder(builder: ClientBuilder, timeout: Duration) -> ClientBuilder {
+    builder
+        .user_agent(AUTH_USER_AGENT)
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 impl ReqwestAuthSession {
     pub fn new(timeout: Duration) -> Result<Self, AuthError> {
         if timeout.is_zero() {
             return Err(AuthError::from(AuthFailureReason::NetworkError));
         }
-        let client = Client::builder()
-            .https_only(true)
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
+        let client = configure_auth_client_builder(Client::builder().https_only(true), timeout)
             .build()
             .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
         Ok(Self {
@@ -653,6 +819,7 @@ pub fn authenticate_token_with_session(
 
     // Step 1: Discover OAuth state, callback, and login form from trusted HTTPS responses.
     let flow = discover_login_flow(session)?;
+    debug_auth_log("已从可信响应发现登录流程");
 
     // Step 2: Encrypt credentials with SWU legacy DES.
     let (encrypted_username, encrypted_password) =
@@ -662,10 +829,15 @@ pub fn authenticate_token_with_session(
     let mut final_login_response: Option<AuthHttpResponse> = None;
     for attempt in 1..=max_login_attempts {
         let code = solve_captcha(session, &flow.captcha_url, captcha, &mut sleep)?;
+        debug_auth_log("验证码已识别");
         let form_data =
             build_login_form_data(&flow, &encrypted_username, &encrypted_password, &code);
         let resp = session_post(session, &flow.form_action, form_data)?;
         let resp = follow_trusted_auth_redirects(session, resp, 8)?;
+        debug_auth_log(&format!(
+            "登录提交响应: {}",
+            describe_auth_response(resp.status, &resp.url)
+        ));
         validate_idm_login_response(resp.status, &resp.url)
             .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
         let body_text = String::from_utf8_lossy(&resp.body);
@@ -696,6 +868,10 @@ pub fn authenticate_token_with_session(
         flow.goto_value(),
     )?;
     let response = follow_trusted_auth_redirects(session, response, 8)?;
+    debug_auth_log(&format!(
+        "身份选择响应: {}",
+        describe_auth_response(response.status, &response.url)
+    ));
     validate_idm_login_response(response.status, &response.url)
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
@@ -709,6 +885,10 @@ pub fn authenticate_token_with_session(
         build_cas_callback_url(&flow, &ticket_cd).map_err(|e| AuthError::from(e.reason))?;
     let response = session_get(session, &callback_url, MAX_AUTH_RESPONSE_BYTES)?;
     let response = follow_trusted_auth_redirects(session, response, 8)?;
+    debug_auth_log(&format!(
+        "CAS callback 响应: {}",
+        describe_auth_response(response.status, &response.url)
+    ));
     validate_cas_callback_response(response.status, &response.url)
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
@@ -735,6 +915,7 @@ pub fn authenticate_token_with_session(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AuthError::from(AuthFailureReason::TokenExchangeFailed))?;
+    debug_auth_log("登录成功，认证结果已确认");
     Ok(token.to_owned())
 }
 
@@ -749,4 +930,226 @@ pub fn authenticate_token(
     authenticate_token_with_session(&mut session, username, password, captcha, 3, |delay| {
         std::thread::sleep(delay);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expires_in_past_deletes_existing_cookie_like_openam_logout() {
+        let login_url = Url::parse("https://idm.swu.edu.cn/am/UI/Login").unwrap();
+        let auth_url = Url::parse("https://idm.swu.edu.cn/am/oauth2/authorize").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(&login_url, "AMAuthCookie=active; Path=/", now);
+        jar.store_from_header_at(&login_url, "SESSION=sid-1; Path=/am; HttpOnly", now);
+        jar.store_from_header_at(&login_url, "iPlanetDirectoryPro=sso-1; Path=/", now);
+        jar.store_from_header_at(
+            &login_url,
+            "AMAuthCookie=LOGOUT; Expires=Thu, 01-Jan-1970 00:00:10 GMT; Path=/",
+            now,
+        );
+
+        assert_eq!(
+            jar.cookie_header_at(&auth_url, now).as_deref(),
+            Some("SESSION=sid-1; iPlanetDirectoryPro=sso-1")
+        );
+    }
+
+    #[test]
+    fn expires_in_future_keeps_cookie() {
+        let cas_url = Url::parse("https://uaaap.swu.edu.cn/cas/oauth2.0/authorize").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(
+            &cas_url,
+            "61zqTsrO93nzO=edge-1; Path=/; expires=Mon, 01 Dec 2036 15:20:29 GMT; Secure; HttpOnly",
+            now,
+        );
+
+        assert_eq!(
+            jar.cookie_header_at(&cas_url, now).as_deref(),
+            Some("61zqTsrO93nzO=edge-1")
+        );
+        let after_expiry = Utc.with_ymd_and_hms(2036, 12, 1, 15, 20, 29).unwrap();
+        assert_eq!(jar.cookie_header_at(&cas_url, after_expiry), None);
+    }
+
+    #[test]
+    fn max_age_takes_precedence_over_expires() {
+        let cas_url = Url::parse("https://uaaap.swu.edu.cn/cas/login").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(
+            &cas_url,
+            "KEEP=yes; Max-Age=60; Expires=Thu, 01-Jan-1970 00:00:10 GMT; Path=/cas/",
+            now,
+        );
+        jar.store_from_header_at(
+            &cas_url,
+            "DROP=no; Max-Age=0; Expires=Mon, 01 Dec 2036 15:20:29 GMT; Path=/cas/",
+            now,
+        );
+
+        assert_eq!(
+            jar.cookie_header_at(&cas_url, now).as_deref(),
+            Some("KEEP=yes")
+        );
+    }
+
+    #[test]
+    fn cookie_header_orders_more_specific_paths_first() {
+        let idm_root = Url::parse("https://idm.swu.edu.cn/").unwrap();
+        let idm_am = Url::parse("https://idm.swu.edu.cn/am/UI/Login").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(&idm_root, "ROOT_A=1; Path=/", now);
+        jar.store_from_header_at(&idm_am, "AM_SPEC=2; Path=/am", now);
+        jar.store_from_header_at(&idm_root, "ROOT_B=3; Path=/", now);
+
+        assert_eq!(
+            jar.cookie_header_at(&idm_am, now).as_deref(),
+            Some("AM_SPEC=2; ROOT_A=1; ROOT_B=3")
+        );
+    }
+
+    #[test]
+    fn validate_login_result_text_classifies_live_idm_dynamic_captcha_failure() {
+        assert_eq!(
+            validate_login_result_text("<h3>验证失败。动态口令验证失败。</h3>"),
+            Err(AuthError::from(AuthFailureReason::CaptchaFailed))
+        );
+    }
+
+    #[test]
+    fn des_matches_all_printable_ascii_and_24_char_random() {
+        let random = "Ab+Cd/Ef01=GhIjKlMnOpQr=";
+        let cases = [
+            (
+                " !\"#$%&'()*+,-.",
+                "/0123456789:;<=",
+                "6C63EE4289573D90B105B4D40234C7737156853B6DE2EA9C95B0D6BFEA29C10E",
+                "7F96B67F5AE1724B0D77A1A26AAA4A2F3BBE40EB991820AD9768E508635ED180",
+            ),
+            (
+                ">?@ABCDEFGHIJKL",
+                "MNOPQRSTUVWXYZ[",
+                "EB3A61B6D13E3FD2CC8EE4B0887AF9AB08563C7462F5A79D5F4E788ECBE5C07B",
+                "2C23B5456A0ED4E2AFC84517ED3F1CF2DDD34AEFA58419026C5A3D2BDBA7791C",
+            ),
+            (
+                "\\]^_`abcdefghij",
+                "klmnopqrstuvwxy",
+                "9A7CFDD9C6BE1765CC244CDB02641000B60FEBD1F8E1554ACF0144DD66CEBCCB",
+                "4D8538363D9B14A5FBFA32D1BDAE88B5F5B99D1FE6552C0186B8F4184BECE719",
+            ),
+            (
+                "z{|}~",
+                " !\"#$%&'()*+,-.",
+                "DCAA9BCC7FC93F228A995B58451004C8",
+                "6C63EE4289573D90B105B4D40234C7737156853B6DE2EA9C95B0D6BFEA29C10E",
+            ),
+        ];
+        for (u, p, expected_u, expected_p) in cases {
+            let (actual_u, actual_p) = des_encrypt_pair(u, p, random);
+            assert_eq!(actual_u, expected_u, "u mismatch for {u:?}");
+            assert_eq!(actual_p, expected_p, "p mismatch for {p:?}");
+        }
+    }
+
+    #[test]
+    fn reqwest_post_form_wire_matches_python_urlencode() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_text = String::from_utf8_lossy(&raw[..hdr_end]);
+                    let content_len = headers_text
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= hdr_end + 4 + content_len {
+                        break;
+                    }
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            raw
+        });
+
+        let mut form = BTreeMap::new();
+        form.insert("IDToken1".to_owned(), "A".repeat(64));
+        form.insert("IDToken2".to_owned(), "B".repeat(64));
+        form.insert("IDToken3".to_owned(), String::new());
+        form.insert(
+            "SunQueryParamsString".to_owned(),
+            "c2VydmljZT1pbml0U2VydmljZQ==".to_owned(),
+        );
+        form.insert("encoded".to_owned(), "true".to_owned());
+        form.insert("goto".to_owned(), "aHR0cDovL2lkbS9hPTErMi8zPQ==".to_owned());
+        form.insert("gotoOnFail".to_owned(), String::new());
+        form.insert("gx_charset".to_owned(), "UTF-8".to_owned());
+        form.insert("validateCode".to_owned(), "1234".to_owned());
+
+        let client =
+            configure_auth_client_builder(Client::builder().no_proxy(), Duration::from_secs(5))
+                .build()
+                .unwrap();
+        let resp = client
+            .post(format!("http://{addr}/am/UI/Login"))
+            .header(
+                COOKIE,
+                HeaderValue::from_static(
+                    "SESSION=abc; 61zqTsrO93nzO=xyz; amlbcookie=01; AMAuthCookie=tok",
+                ),
+            )
+            .form(&form)
+            .send()
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+
+        let raw = handle.join().unwrap();
+        let raw_text = String::from_utf8(raw).unwrap();
+        let (head, body) = raw_text.split_once("\r\n\r\n").unwrap();
+        let lower_head = head.to_ascii_lowercase();
+        assert!(!lower_head.contains("transfer-encoding:"));
+        assert!(!lower_head.contains("expect:"));
+        assert!(lower_head.contains(&format!(
+            "user-agent: {}",
+            AUTH_USER_AGENT.to_ascii_lowercase()
+        )));
+        assert!(lower_head.contains("content-type: application/x-www-form-urlencoded"));
+        assert_eq!(
+            body,
+            "IDToken1=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&IDToken2=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&IDToken3=&SunQueryParamsString=c2VydmljZT1pbml0U2VydmljZQ%3D%3D&encoded=true&goto=aHR0cDovL2lkbS9hPTErMi8zPQ%3D%3D&gotoOnFail=&gx_charset=UTF-8&validateCode=1234"
+        );
+    }
 }

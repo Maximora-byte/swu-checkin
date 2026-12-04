@@ -83,3 +83,72 @@ fn identical_provider_duplicates_preserve_a_single_match() {
         assert!(select_nominatim_candidate("测试园12舍", &json!([row])).is_none());
     }
 }
+
+#[test]
+fn campus_street_and_repeated_prefix_normalization_matches_and_fails_closed() {
+    let expected_tokens = vec!["测试园十二舍".to_owned(), "测试园12舍".to_owned()];
+    for building in [
+        "重庆市北碚区天生街道西南大学西南大学(北碚校区)测试园12舍",
+        "重庆市北碚区天生街道天生路2号西南大学(北碚校区)测试园12舍",
+    ] {
+        let (queries, campus, tokens) = build_dormitory_queries(building);
+        assert_eq!(campus.name, BEIBEI_CAMPUS.name);
+        assert_eq!(tokens, expected_tokens);
+        assert_eq!(&queries[..2], &["北碚 测试园十二舍", "北碚 测试园12舍"]);
+    }
+
+    for building in [
+        "重庆市荣昌区昌州街道学院路160号西南大学(荣昌校区)测试园一舍",
+        "荣昌校区测试园一舍",
+    ] {
+        let (queries, campus, tokens) = build_dormitory_queries(building);
+        assert_eq!(campus.name, RONGCHANG_CAMPUS.name);
+        assert_eq!(
+            tokens,
+            vec!["测试园一舍".to_owned(), "测试园1舍".to_owned()]
+        );
+        assert_eq!(&queries[..2], &["荣昌 测试园一舍", "荣昌 测试园1舍"]);
+    }
+
+    let (rc_queries, rc_campus, rc_tokens) = build_dormitory_queries("荣昌校区测试园十二舍");
+    assert_eq!(rc_campus.name, RONGCHANG_CAMPUS.name);
+    assert_eq!(rc_tokens, expected_tokens);
+    assert_eq!(
+        rc_queries,
+        vec![
+            "荣昌 测试园十二舍".to_owned(),
+            "荣昌 测试园12舍".to_owned(),
+            "荣昌校区测试园十二舍".to_owned(),
+        ]
+    );
+
+    for rejected in [
+        "重庆市北碚区未知街道西南大学测试园12舍",
+        "重庆市北碚区天生街道西南大学(北碚校区)测试园12舍附近",
+    ] {
+        let (_, _, tokens) = build_dormitory_queries(rejected);
+        assert!(tokens.is_empty());
+    }
+
+    let accepted = json!({
+        "status": "1",
+        "geocodes": [{
+            "level": "兴趣点",
+            "district": "北碚区",
+            "formatted_address": "重庆市北碚区天生街道西南大学测试园十二舍",
+            "location": "106.40,29.80"
+        }]
+    });
+    assert!(select_amap_candidate("测试园12舍", &accepted).is_some());
+
+    let rejected_noise = json!({
+        "status": "1",
+        "geocodes": [{
+            "level": "兴趣点",
+            "district": "北碚区",
+            "formatted_address": "重庆市北碚区天生街道西南大学测试园十二舍北门",
+            "location": "106.40,29.80"
+        }]
+    });
+    assert!(select_amap_candidate("测试园12舍", &rejected_noise).is_none());
+}

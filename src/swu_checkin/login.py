@@ -49,7 +49,7 @@ _CREDENTIAL_REJECTION_MARKERS = (
     "用户名密码错误",
     "密码错误",
 )
-_CAPTCHA_REJECTION_MARKERS = ("验证码错误", "验证码不正确", "validateCode")
+_CAPTCHA_REJECTION_MARKERS = ("验证码错误", "验证码不正确", "动态口令验证失败", "validateCode")
 
 # A provider receives only the current image, never credentials, cookies, URLs,
 # or a Session. Returning None cancels the current authentication attempt.

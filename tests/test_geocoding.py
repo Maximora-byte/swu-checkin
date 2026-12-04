@@ -301,6 +301,32 @@ def test_amap_selects_rongchang_building_after_a_coarse_result():
     ) == Coordinates(latitude=29.40, longitude=105.59)
 
 
+def test_build_dormitory_queries_strips_subdistricts_and_repeated_campus_prefixes():
+    queries, bounds, tokens = build_dormitory_queries("重庆市北碚区天生街道西南大学西南大学(北碚校区)橘园12舍")
+    assert bounds is BEIBEI_CAMPUS
+    assert tokens == ("橘园十二舍", "橘园12舍")
+    assert queries[:2] == ["北碚 橘园十二舍", "北碚 橘园12舍"]
+
+    rc_queries, rc_bounds, rc_tokens = build_dormitory_queries(
+        "重庆市荣昌区昌州街道学院路160号西南大学(荣昌校区)竹园1舍"
+    )
+    assert rc_bounds is RONGCHANG_CAMPUS
+    assert rc_tokens == ("竹园一舍", "竹园1舍")
+    assert rc_queries[:2] == ["荣昌 竹园一舍", "荣昌 竹园1舍"]
+
+    standalone_queries, standalone_bounds, standalone_tokens = build_dormitory_queries("荣昌校区竹园一舍")
+    assert standalone_bounds is RONGCHANG_CAMPUS
+    assert standalone_tokens == ("竹园一舍", "竹园1舍")
+    assert standalone_queries == ["荣昌 竹园一舍", "荣昌 竹园1舍", "荣昌校区竹园一舍"]
+
+
+def test_unknown_subdistrict_fails_closed_without_querying_maps():
+    session = Mock()
+    with pytest.raises(DormitorySchemaError):
+        resolve_dormitory_coordinates("重庆市北碚区未知街道西南大学橘园1舍", session=session, amap_api_key="test")
+    session.get.assert_not_called()
+
+
 def test_amap_rejects_conflicting_exact_buildings():
     session = Mock()
     session.get.return_value = _json_response(

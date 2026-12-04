@@ -4,9 +4,9 @@
 
 ## 1. 版本与分发边界
 
-当前源码面向 [`v3.0.0`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.0)，开发者为 **MatchAll**，所有默认分发与 CI/CD 流水线已全面切换为**原生 Rust 工作区**：Rust CLI / Windows Desktop / macOS Desktop / Python 兼容层统一为 **3.0.0**（`channel = "stable"`），Android 客户端为 **2.0.0 / versionCode=11**（UniFFI 原生绑定）。见 [v3.0.0 发布说明](releases/v3.0.0.md) 与 [Rust 迁移切换计划](releases/rust-cutover-plan.md)。实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本 PR、tag 和草稿均不代表已经公开。
+当前源码面向 [`v3.0.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.1)，开发者为 **MatchAll**，所有默认分发与 CI/CD 流水线已全面切换为**原生 Rust 工作区**：Rust CLI / Windows Desktop / macOS Desktop / Python 兼容层统一为 **3.0.1**（`channel = "stable"`），Android 客户端为 **2.0.1 / versionCode=12**（UniFFI 原生绑定）。见 [v3.0.1 发布说明](releases/v3.0.1.md) 与 [Rust 迁移切换计划](releases/rust-cutover-plan.md)。实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本 PR、tag 和草稿均不代表已经公开。
 
-- `Cargo.toml`、`Cargo.lock`、`pyproject.toml`、`src/swu_checkin/__init__.py` 与 `uv.lock` 的项目版本同步为 **3.0.0**；Android 独立版本为 **2.0.0 / versionCode=11**。
+- `Cargo.toml`、`Cargo.lock`、`pyproject.toml`、`src/swu_checkin/__init__.py` 与 `uv.lock` 的项目版本同步为 **3.0.1**；Android 独立版本为 **2.0.1 / versionCode=12**。
 - Windows 安装器 Publisher、EXE 公司信息与 Slint 窗口，Android 使用说明/清单，以及 macOS 应用信息均显示 **MatchAll**。
 - 原始 LICENSE、第三方许可（含 Slint `LicenseRef-Slint-Royalty-free-2.0`、`ddddocr 1.6.1` MIT、ONNX Runtime `1.23.2`）、仓库地址、应用 ID 和 Android 持久签名不因架构切换而重写。
 - Windows 仍未获得 Authenticode 签名，macOS 15 仍为 ad-hoc 签名且未公证（继续标为 preview）；支持边界按平台指南说明。
@@ -17,7 +17,7 @@ GitHub Release 资产、临时 Actions artifact 和源码 checkout 是不同交�
 
 | 目录/模块 | 主要职责 |
 | --- | --- |
-| [`Cargo.toml`](../Cargo.toml)、[`deny.toml`](../deny.toml) | Rust 2024 工作区总控（`version = "3.0.0"`、`MSRV 1.89`）与许可证/依赖安全审计 |
+| [`Cargo.toml`](../Cargo.toml)、[`deny.toml`](../deny.toml) | Rust 2024 工作区总控（`version = "3.0.1"`、`MSRV 1.89`）与许可证/依赖安全审计 |
 | [`crates/swu-core`](../crates/swu-core/) | Rust 纯业务核心：状态机、schema v1、`scraper` CAS/OAuth 解析、UTF-16 魔改 DES、坐标日志、有限提交回查 |
 | [`crates/swu-platform`](../crates/swu-platform/) | 跨平台系统适配：`flock`/`LockFileEx` 运行锁、Windows DPAPI、macOS Keychain、Linux 权限与状态持久化 |
 | [`crates/swu-ocr`](../crates/swu-ocr/) | 本地 OCR：`ort` 动态加载、`common_old.onnx` + `charset.json` 完整性校验（与 `ddddocr 1.6.1` 同源） |
@@ -171,12 +171,12 @@ PR 描述应区分“已通过”“平台跳过”“因环境无法运行”�
 
 ## 8. Android 手动客户端验证（UniFFI）
 
-自 **2.0.0 / versionCode=11**（随 `v3.0.0` 发布）起，Android 客户端（包名保持 `io.github.maximorabyte.swucheckin`）由原 Chaquopy + Python 3.13 全面切换至 **Rust `crates/swu-android-ffi` + UniFFI 原生绑定**：
+自 **2.0.0 / versionCode=11**（当前已升级至 **`2.0.1 / versionCode=12`**）起，Android 客户端（包名保持 `io.github.maximorabyte.swucheckin`）由原 Chaquopy + Python 3.13 全面切换至 **Rust `crates/swu-android-ffi` + UniFFI 原生绑定**：
 
 - 保留既有 Jetpack Compose 单账号界面、人工图形验证码、`SecureAccountStore`（AndroidKeyStore AES-256-GCM）、查询/只读诊断和确认后的单次签到，**不提供 OCR、GPS 采集或后台自动签到**。
 - 双 ABI（`arm64-v8a` / `x86_64`）编译均强制携带 `-Wl,-z,max-page-size=16384`，确保 16 KB 页大小设备兼容，并彻底移除 CPython/Chaquopy。
-- [`android-feasibility.yml`](../.github/workflows/android-feasibility.yml) 在 API 24 (4 KB)、API 35 (4 KB) 与 API 35 (16 KB) 模拟器执行 debug `.feasibility` 构建与仪器测试；正式发布包由维护者本机 [`scripts/android/build-signed-preview.ps1`](../scripts/android/build-signed-preview.ps1) 生成并通过 `verify_signed_apk.py` 校验包名、`versionName=2.0.0`、`versionCode=11`、非 debuggable、持久证书指纹（`77ad72b4...`）、全部第三方许可与 16 KB ELF/ZIP 对齐。详情见 [Android 指南](android-client.md)。
+- [`android-feasibility.yml`](../.github/workflows/android-feasibility.yml) 在 API 24 (4 KB)、API 35 (4 KB) 与 API 35 (16 KB) 模拟器执行 debug `.feasibility` 构建与仪器测试；正式发布包由维护者本机 [`scripts/android/build-signed-preview.ps1`](../scripts/android/build-signed-preview.ps1) 生成并通过 `verify_signed_apk.py` 校验包名、`versionName=2.0.1`、`versionCode=12`、非 debuggable、持久证书指纹（`77ad72b4...`）、全部第三方许可与 16 KB ELF/ZIP 对齐。详情见 [Android 指南](android-client.md)。
 
 ## 9. macOS Rust 桌面预览验证
 
-[macOS 指南](macos-desktop.md) 说明原生 arm64/x86_64 Slint `1.16.1` CI、Keychain 合成测试、`--self-test` / OCR 检查与未公证预览限制。[`macos-desktop-rust.yml`](../.github/workflows/macos-desktop-rust.yml) 分别在 `macos-15` (`arm64`) 与 `macos-15-intel` (`x86_64`) 运行 `scripts/macos/build-rust.sh`，产出带独立 `SHA256SUMS.txt` 与许可清单的 `SWUCheckin-3.0.0-macos15-<arch>-preview.zip` 及同架构独立 Rust CLI，保留 ad-hoc 签名并注明 `"notarized": false`。
+[macOS 指南](macos-desktop.md) 说明原生 arm64/x86_64 Slint `1.16.1` CI、Keychain 合成测试、`--self-test` / OCR 检查与未公证预览限制。[`macos-desktop-rust.yml`](../.github/workflows/macos-desktop-rust.yml) 分别在 `macos-15` (`arm64`) 与 `macos-15-intel` (`x86_64`) 运行 `scripts/macos/build-rust.sh`，产出带独立 `SHA256SUMS.txt` 与许可清单的 `SWUCheckin-3.0.1-macos15-<arch>-preview.zip` 及同架构独立 Rust CLI，保留 ad-hoc 签名并注明 `"notarized": false`。
