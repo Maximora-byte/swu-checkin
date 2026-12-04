@@ -103,6 +103,8 @@ try {
     & python (Join-Path $PSScriptRoot 'write_build_metadata.py') --output `
         (Join-Path $projectRoot 'android/app/build/generated/release-provenance/BUILD-INFO.json')
     if ($LASTEXITCODE -ne 0) { throw 'Clean signed-preview source metadata generation failed.' }
+    & (Join-Path $PSScriptRoot 'build-rust-jni.ps1') -Profile release
+    if ($LASTEXITCODE -ne 0) { throw 'Rust Android JNI release build failed.' }
     $tasks = @('--no-daemon', '-p', (Join-Path $projectRoot 'android'), ':app:assembleRelease', ':app:lintRelease')
     if ($IncludeTests) { $tasks += @('-PswuTestBuildType=release', ':app:assembleReleaseAndroidTest') }
     & (Join-Path $projectRoot 'android/gradlew.bat') @tasks

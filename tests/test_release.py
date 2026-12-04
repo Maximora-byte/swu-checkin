@@ -125,7 +125,7 @@ def test_stable_release_stays_draft_until_persistent_android_package_is_reviewed
 
 def test_release_workflow_separates_build_and_publish_permissions():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    build = _workflow_job(workflow, "build-verify", "windows")
+    build = _workflow_job(workflow, "build-verify", "linux-cli")
     publish = _workflow_job(workflow, "publish")
 
     assert "permissions:\n      contents: read" in build
@@ -148,7 +148,7 @@ def test_release_workflow_transfers_only_pinned_verified_artifacts():
 
     assert "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" in workflow
     assert "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" in workflow
-    assert "Expected six user packages and eleven reviewed supporting files." in workflow
+    assert "Expected ten user packages and nineteen reviewed supporting files." in workflow
     assert "--verify-tag" in workflow
     assert "--prerelease --latest=false" in workflow
     assert "--notes-file RELEASE-NOTES.md" in workflow
@@ -174,11 +174,12 @@ def test_release_workflow_requires_same_source_and_all_native_gates_before_stagi
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     stage = _workflow_job(workflow, "stage-assets", "publish")
 
-    assert "needs: [build-verify, windows, macos, android-verify]" in stage
-    for name in ("windows-desktop.yml", "macos-desktop.yml", "android-feasibility.yml"):
+    assert "needs: [build-verify, linux-cli, windows, macos, android-verify]" in stage
+    for name in ("rust-cli.yml", "windows-desktop-rust.yml", "macos-desktop-rust.yml", "android-feasibility.yml"):
         assert f"uses: ./.github/workflows/{name}" in workflow
-    assert workflow.count("ref: ${{ github.sha }}") == 5
-    assert '--version "$PROJECT_VERSION" --commit "$GITHUB_SHA"' in stage
+    assert workflow.count("ref: ${{ github.sha }}") == 6
+    assert '--commit "$GITHUB_SHA"' in stage
+    assert '--notes "docs/releases/v${PROJECT_VERSION}.md"' in stage
     assert 'test -s "docs/releases/v${project_version}.md"' in workflow
 
 

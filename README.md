@@ -1,94 +1,70 @@
-# SWU 查寝打卡（MatchAll 独立维护版）
+# SWU 查寝打卡（MatchAll 独立维护版 · `v3.0.0` Rust 原生版）
 
 [![CI](https://github.com/Maximora-byte/swu-checkin/actions/workflows/ci.yml/badge.svg)](https://github.com/Maximora-byte/swu-checkin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Maximora-byte/swu-checkin)](https://github.com/Maximora-byte/swu-checkin/releases/latest)
 [![License](https://img.shields.io/github/license/Maximora-byte/swu-checkin)](LICENSE)
 
-西南大学钉钉查寝工具，提供 Python CLI、Windows 桌面版 / macOS 桌面预览版、Android 手动客户端、Windows 脚本计划任务、GitHub Actions 和受限 systemd timer 部署。各入口共用认证与签到业务核心。
+西南大学钉钉查寝工具，现已正式切换为 **Rust 原生跨平台工作区（`v3.0.0`，Android `2.0.0`）**：涵盖独立 Linux/macOS/Windows CLI 与通知器、Slint 原生 Windows 桌面版 / macOS 桌面预览版、UniFFI 原生 Android 手动客户端、Linux systemd timer 与 GitHub Actions 自动调度。全端共用严格 `Fail-Closed` 的认证与签到业务核心，安装包体积相比原 Python 基线缩减 **80%–88%**。
 
 > [!IMPORTANT]
-> 这是由 [MatchAll](https://github.com/Maximora-byte) 独立维护的非官方社区项目，源自 [Sorynthia/swu-checkin](https://github.com/Sorynthia/swu-checkin)。MatchAll 自有源码、原创应用标志和界面线条图标采用非商业许可，上游代码保留 MIT 许可。路线、发布和支持均由当前仓库独立负责；它不代表西南大学、钉钉或原上游作者。
+> 这是由 [MatchAll](https://github.com/Maximora-byte) 独立维护的非官方社区项目，源自 [Sorynthia/swu-checkin](https://github.com/Sorynthia/swu-checkin)。MatchAll 自有源码、原创应用标志和界面线条图标采用非商业许可（根 [`LICENSE`](LICENSE)），桌面端 UI（仅 `crates/swu-desktop`）采用 `Slint Royalty-free 2.0`，上游与三方依赖保留各自开源许可。路线、发布和支持均由当前仓库独立负责；它不代表西南大学、钉钉或原上游作者。
 
-## 为什么维护这个版本
+---
 
-- **可靠判断**：提交后回读学校接口，HTTP 200 不会被直接当作签到成功。
-- **安全认证**：动态发现并严格校验 SWU OAuth/CAS 登录链，异常主机、协议和参数均 fail closed。
-- **保守执行**：请假、宿舍、任务或响应结构无法安全确认时停止提交，不猜测数据。
-- **只读诊断**：`setup`、`doctor`、`status` 和 `probe` 不提交签到；`probe` 不写运行状态，也不对业务阶段失效的 cache 自动恢复。
-- **脱敏日志**：提交异常只记录固定分类；学校返回的未知业务码、响应正文和 message 不写入日志。
-- **并发保护**：正式 CLI 与桌面签到共用跨进程非阻塞锁；同一锁域内的定时和手动运行不会同时提交。锁不协调不同机器或不同锁路径。
-- **跨平台部署**：支持 GitHub Actions、Windows Task Scheduler 与 systemd timer。
-- **可追溯交付**：Python 3.13、`uv.lock`、Linux/Windows CI、wheel/sdist 安装验证和依赖审计。
+## AI Agent 辅助部署（推荐）
+
+想直接让你的 AI Agent（**Antigravity / Claude Code / Codex / OpenClaw / Cursor**）帮你检查环境、下载校验、安装或从旧版无缝升级？
+
+👉 直接打开 **[AI Agent 辅助部署指南（`docs/agent-deployment.md`）](docs/agent-deployment.md)**，复制对应场景的提示词发给你的 Agent 即可（内建安全防泄密、SHA-256 核验、只读 probe 先行与回滚保护规范）。
+
+---
+
+## 核心特性与 Rust 架构优化
+
+- **单文件零依赖交付，体积缩减 80%–88%**：Windows 含 OCR 便携版 ≤ 35 MiB、Linux 含 OCR CLI ≤ 25 MiB（零 OCR 版仅 ~2.6 MiB）、macOS `.app` 含 OCR ≤ 35 MiB、Android 剥离 Chaquopy/CPython 改为 16 KB 页对齐 Rust UniFFI，彻底无需在终端部署 Python、`uv` 或虚拟环境。
+- **懒加载 OCR 与运行期供应链防篡改**：桌面端与 `with-ocr` CLI 内置 `ddddocr 1.6.1` 同源模型与 `ONNX Runtime 1.23.2`（`OnceLock` 按需懒加载，`status`、`notify` 或已持有有效缓存 token 时完全不加载 ORT），打开模型前强制执行防符号链接句柄检查与 `SHA-256` 校验。
+- **原生桌面与无黑框定时调度**：Windows / macOS 采用 Slint `1.16.1` 中文原生窗口；Windows 通过原生 COM `ITaskService` 探测计划任务并在入口短路 `--scheduled`，彻底消除定时触发控制台黑框，并与 `v2.4.1` 共用安装 ID 和 `%LOCALAPPDATA%\SWUCheckin` 凭据目录。
+- **跨版本兼容与安全边界**：
+  - 提交后严格回读学校接口确认，HTTP 200 不会直接判为成功；
+  - 动态发现并校验 SWU OAuth/CAS 登录链，异常主机/重定向/结构均 Fail-Closed；
+  - 日志全脱敏，严禁输出账号、密码、验证码、token、ticket、OAuth 回调或宿舍坐标；
+  - Rust 与 Python `v2.4.1` 共享同一套 `status.json`（`0640`）、`coordinate-history.json`（`0600`）、`auth-token-cache` 和跨进程锁（POSIX `flock` / Windows `LockFileEx`），支持无缝升级与分钟级回滚。
+
+---
 
 ## 版本与下载
 
-当前源码面向 **v2.4.1**，开发者与发行者为 **MatchAll**。发行准备和公开下载状态分别记录：实际最新公开版见 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest)，本系列说明见 [v2.4.1](docs/releases/v2.4.1.md)。只有公开发布页中实际列出的文件才是可下载发行资产。Windows x64 安装器和免安装 ZIP 内置 Python、OCR 与全部运行资源；Android **1.1.4 / versionCode=10** 可直接安装，不需要开发环境。macOS 15 两架构仍提供未公证的预览附件。旧版 v2.1.0 Pre-release 及历史资产保持原样。
+当前源码与最新正式版为 **`v3.0.0 · MatchAll`**（Android **`2.0.0 / versionCode=11`**），下载见 **[Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest)**，完整变更与检验细节见 **[v3.0.0 发布说明](docs/releases/v3.0.0.md)**。历史 `v2.4.1`（末代 Python 正式版）与 `rust-v2.4.1-pre.1` 保留原样作为参考/回滚归档。
 
-安装入口：Android 下载 `SWUCheckin-1.1.4-android.apk`；Windows 下载 `SWUCheckin-2.4.1-win-x64-Setup.exe`，或完整解压 `SWUCheckin-2.4.1-win-x64-Portable.zip`。首次打开后自行输入校园账号并先做只读查询；默认不会签到或启用后台任务。版本范围、升级与校验见 [v2.4.1 说明](docs/releases/v2.4.1.md)。
+| 平台 | 推荐下载文件名 | 说明 |
+| --- | --- | --- |
+| **Windows 10/11 x64（安装版）** | `SWUCheckin-3.0.0-win-x64-Setup.exe` | 内置 OCR 与 CLI、DPAPI 保存、可选 `SWUCheckin-Desktop` 无黑框定时；未代码签名，详见 [桌面指南](docs/windows-desktop.md) |
+| **Windows 10/11 x64（免安装版）** | `SWUCheckin-3.0.0-win-x64-Portable.zip` | 全部解压即可运行；与安装版共用用户目录和锁，详见 [免安装指南](docs/windows-portable.md) |
+| **macOS 15（预览版）** | `SWUCheckin-3.0.0-macos15-{arm64,x86_64}-preview.zip`<br>`swu-checkin-3.0.0-macos15-{arm64,x86_64}.tar.gz` | 原生分架构 `.app`（含 OCR）与独立 CLI；可选系统钥匙串、内存 token、无后台任务、ad-hoc 未公证预览，详见 [macOS 指南](docs/macos-desktop.md) |
+| **Linux 服务器 / CLI** | `swu-checkin-3.0.0-linux-{x86_64,aarch64}-with-ocr.tar.gz`<br>`swu-checkin-3.0.0-linux-{x86_64,aarch64}-no-ocr.tar.gz` | `GLIBC_<=2.28`，含 `swu-checkin` 与 `swu-checkin-notify`（Telegram Bot API / SMTP）；详见 [服务器部署](DEPLOYMENT.md) |
+| **Android 7.0+（64 位）** | `SWUCheckin-2.0.0-android.apk` | Rust UniFFI 驱动（`arm64-v8a` / `x86_64`，16 KB 页对齐），人工验证码、Keystore 加密保存、先查再手动提交；可从 `1.1.4` 覆盖升级，详见 [Android 指南](docs/android-client.md) |
 
-### Rust 原生重写预发布（`rust-v2.4.1-pre.1`）
+> 仅公开发布页中列出的文件为官方交付资产，下载后务必用同页 `SHA256SUMS.txt` 核对哈希。本工具沿用学校记录的寝室坐标，不测量真实 GPS，仅可在本人确实在寝且符合学校规定时启用正式签到。
 
-Rust 跨平台重写主干（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104)）已合入 `main`：核心签到逻辑、CLI、Windows/macOS 桌面端（Slint）与 Android 原生桥接（UniFFI）均已对齐 v2.4.1 能力，Windows/macOS/Linux 带 OCR 发行包体积相比 Python 基线缩减约 80%–88%。在多平台真机与灰度验收完成前，`Latest Release` 与生产默认工作流（`checkin.yml`、`release.yml`）仍保留 Python `v2.4.1`；如需先行测试 Rust 原生版本，请前往 [`rust-v2.4.1-pre.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/rust-v2.4.1-pre.1) 预发布页下载，并对照 [rust-v2.4.1-pre.1 说明](docs/releases/rust-v2.4.1-pre.1.md)、[切换计划](docs/releases/rust-cutover-plan.md) 与 [验收清单](docs/releases/rust-acceptance-checklist.md)（本预发布不附带 CI 临时 debug Android APK）。
-
-## Windows 桌面版
-
-桌面功能已通过 [PR #33](https://github.com/Maximora-byte/swu-checkin/pull/33) 合入 `main`：中文窗口、当前用户 DPAPI 保存、只读检测、确认后的手动签到，以及默认关闭的可选定时任务。Windows x64 安装包内置 Python 与运行所需资源，使用者无需另装 Python、uv 或 OCR 模型。
-
-Windows 桌面版仍未获得 Authenticode 签名，系统可能显示下载或安装提示。冻结自测、安装/GUI/卸载及免安装验证由 Windows 原生工作流执行；干净 Windows 10/11 实机覆盖仍有限，具体证据见该版本发布报告。使用步骤见 [桌面版指南](docs/windows-desktop.md)。
-
-本工具使用学校记录的寝室坐标，不测量实际 GPS，技术提交成功不证明人在寝。仅在本人确实在寝并符合学校规则时使用正式签到；自动模式必须单独授权，不满足条件时提前停用。
-
-### Windows 免安装 ZIP
-
-下载当前版 `*-win-x64-Portable.zip` 后，全部解压并运行 `SWUCheckin/SWUCheckin.exe`。ZIP 内附中文说明、来源与校验清单；无需 Python、uv 或管理员权限。账号数据仍保存在当前用户目录，免安装不代表跨电脑账号迁移。升级时关闭窗口，保持任务引用的目录不变。见 [免安装指南](docs/windows-portable.md)。
-
-## macOS desktop preview
-
-新增 macOS 15 手动桌面预览：启动不联网、不读取账号；可显式使用系统钥匙串保存/读取/清除账号，token 仅在内存。分别构建 Apple Silicon 与 Intel `.app`，不启用后台任务。产物为 ad-hoc 签名、未 Developer ID 签名/公证的预览；以各架构成功 CI artifact 为准，尚未完成真实 Mac 干净用户验收。见 [macOS 指南与构建边界](docs/macos-desktop.md)。
+---
 
 ## 选择运行方式
 
-Android **1.1.4** 支持校园账号登录、人工验证码、可选加密保存、只读查询与诊断，以及明确确认后的单次手动签到。开发者显示为 MatchAll，采用原创图标和浅深色卡片界面；最低 Android 7.0，仅支持 arm64-v8a / x86_64。持久签名正式包沿用原包名，可从 0.1.2-preview 直接覆盖升级。安装与验收范围见 [Android 指南](docs/android-client.md)。
-
 | 场景 | 推荐方式 | 特点 |
 | --- | --- | --- |
-| 先确认账号和接口是否可用 | [本地 CLI](docs/quickstart.md) | 最快；先 `setup` / `probe`，再决定是否正式运行 |
-| 长期在线 Linux 主机 | [systemd 部署](DEPLOYMENT.md) | 时间稳定、权限隔离、三次 timer、可选 Telegram 汇总 |
-| 想使用 Windows 中文窗口 | [桌面版](docs/windows-desktop.md) | 独立 EXE；默认不联网、不启用任务；未签名，下载以 Releases 资产为准 |
-| 想使用 macOS 中文窗口 | [macOS 手动预览](docs/macos-desktop.md) | 原生分架构 .app；可选钥匙串、内存 token；无后台任务、未公证 |
-| 想在 Android 手机手动使用 | [Android 手动客户端](docs/android-client.md) | 人工验证码、可选密钥库加密保存、先查询再确认提交；无后台任务 |
-| 已使用 Windows Python 脚本部署 | [Windows 脚本指南](docs/windows.md) | 需要 uv/Python；安装诊断成功后会启用正式定时任务 |
-| 没有自己的服务器 | [GitHub Actions](GITHUB_ACTIONS.md) | 配置简单，但 cron 可能排队延迟，不保证准点 |
+| 想让 AI Agent 全自动帮你部署 | [AI Agent 辅助部署](docs/agent-deployment.md) | 复制提示词即可安全完成下载校验、部署/升级与只读探活 |
+| 先在本机验证账号与接口 | [快速上手（CLI）](docs/quickstart.md) | 下载单文件 CLI 或从源码编译，`setup` / `probe` 只读检查后再正式 `run` |
+| 长期在线 Linux 主机 | [Linux systemd 部署](DEPLOYMENT.md) | Rust 原生二进制、`GLIBC_<=2.28`、隔离权限、晚间三次调度、可选 Telegram/邮件汇总 |
+| Windows 中文窗口 / 自动任务 | [Windows 桌面版](docs/windows-desktop.md) | 独立 EXE（≤ 35 MiB）、默认不联网、无黑框 `--scheduled`、可原地升级 |
+| macOS 中文窗口预览 | [macOS 桌面预览](docs/macos-desktop.md) | 原生分架构 `.app`、系统钥匙串保存、无后台任务、ad-hoc 未公证 |
+| Android 手机手动操作 | [Android 客户端](docs/android-client.md) | 人工验证码、防截屏加密保存、先查询再确认提交、无后台任务 |
+| 无自己服务器 | [GitHub Actions](GITHUB_ACTIONS.md) | fork 即用，自动拉取 `v3.0.0` Rust CLI 运行；支持多账号与邮件告警（cron 可能有延迟） |
 
-## 当前源码的本地验证
+---
 
-要求：Git、[uv](https://docs.astral.sh/uv/getting-started/installation/) 和可访问学校认证/业务接口的网络。
+## 常用 CLI 命令
 
-```bash
-git clone https://github.com/Maximora-byte/swu-checkin.git
-cd swu-checkin
-uv sync --locked --no-dev --python 3.13
-```
-
-先运行只读验证：
-
-```bash
-uv run --locked --no-dev swu-checkin setup
-uv run --locked --no-dev swu-checkin probe
-```
-
-确认无误后，才执行正式签到：
-
-```bash
-uv run --locked --no-dev swu-checkin run
-```
-
-`run` / `probe` / `doctor` 的环境凭据缺失时会交互询问；`setup` 总是交互输入。密码无回显，`setup` 不保存凭据。无人值守运行必须使用 GitHub Secrets、Windows DPAPI 或权限受限的 systemd 环境文件。
-
-> [!TIP]
-> 上例检出当前默认分支。需要本次发行时，选择 `v2.4.1`，同时使用该 tag 的代码、文档和 `uv.lock`；下载见 [Releases](https://github.com/Maximora-byte/swu-checkin/releases)。旧 [v1.1.5](https://github.com/Maximora-byte/swu-checkin/releases/tag/v1.1.5) 只有 wheel/sdist，不含桌面功能。桌面和 Android 包须核对 commit、`BUILD-INFO.json`、签名与校验清单。
-
-## 常用命令
+Linux / macOS 解压发行包中的 `bin/swu-checkin`，或 Windows 安装目录下的 `swu-checkin.exe`：
 
 ```bash
 swu-checkin setup          # 交互式只读配置检查，不保存密码
@@ -100,9 +76,11 @@ swu-checkin run --json     # 完成业务执行时输出 schema v1 JSON
 swu-checkin probe --json   # probe 的 schema v1 JSON，不提交签到
 ```
 
-完整参数、环境变量、JSON 字段和退出语义见 [CLI 与状态码参考](docs/cli-reference.md)。
+完整参数、环境变量、JSON 字段和退出码（`0`–`6`）语义见 [CLI 与状态码参考](docs/cli-reference.md)。
 
-## 状态码
+---
+
+## 状态码一览
 
 | 代码 | 含义 | 正式签到是否正常终态 |
 | ---: | --- | :---: |
@@ -114,60 +92,44 @@ swu-checkin probe --json   # probe 的 schema v1 JSON，不提交签到
 | 5 | 请假中，跳过签到 | 是 |
 | 6 | probe 检测到待签到任务，未提交 | 仅 probe 正常 |
 
-状态 `4` 是 fail-closed 聚合状态：网络、JSON、schema 或学校服务异常无法安全区分时，都不会继续猜测或提交。排查步骤见 [故障排查](docs/troubleshooting.md)。
+状态 `4` 为 Fail-Closed 聚合状态，诊断仅记录脱敏固定分类（`请求超时`、`连接异常`、`HTTP 503`、`业务码已返回`、`响应结构异常`），不落盘敏感响应正文。排查指南见 [故障排查](docs/troubleshooting.md)，安全架构见 [安全模型](docs/security.md) 与 [OAuth 登录发现说明](docs/oauth-login-discovery.md)。
 
-常见诊断分类包括 `请求超时`、`连接异常`、`HTTP 503`、`业务码已返回` 和 `响应结构异常`。其中 `业务码已返回` 只表示被分类的响应含有 `code/status` 字段；项目有意不记录其原值，不能据此判断具体账号或学校端原因。JSON 模式把诊断转到 stderr；锁忙等业务前退出可能没有 JSON，完整契约见 CLI 参考。
+---
 
-## 安全边界
-
-- 密码通过交互输入或受控的环境变量、GitHub Secrets、Windows DPAPI、macOS 钥匙串、AndroidKeyStore 加密存储、root-only 环境文件提供。旧 Windows 脚本的账号保存在本地配置 JSON；任何凭据都不得写入仓库、Issue、截图或日志。
-- 日志不输出账号值、密码、验证码、token、ticket、OAuth state/code、完整回调 URL、宿舍地址或坐标。
-- 项目使用学校接口返回的宿舍坐标并沿用现有提交字段，不测量用户实际 GPS，也不能证明本人在寝；不得将技术提交成功当作真实位置证明。不提供新增反检测或认证绕过功能。
-- `probe`、`doctor`、`setup` 和 `status` 不调用签到提交接口；CLI `run`、无子命令兼容入口、桌面确认后的手动签到及已授权自动签到可进入正式流程。`probe` 会复用有效 cache，若 cache 在身份校验阶段明确失效，则可能 fresh-auth 并替换本地 cache。
-- 签到提交 POST 发生超时、连接中断或 5xx 等不明确结果时，不会通过重新登录再发第二次签到提交 POST。
-- 有效 cache 必须先通过账号身份校验；正式流程仅在提交前业务读取阶段明确 401/403 时清理并 fresh-auth 一次，不把任意网络错误当成 session 失效。
-
-详见 [安全模型](docs/security.md) 和 [OAuth 登录发现说明](docs/oauth-login-discovery.md)。
-
-## 文档导航
-
-- [快速上手](docs/quickstart.md)：安装、首次只读验证、正式运行和升级
-- [CLI 与状态码参考](docs/cli-reference.md)：命令、环境变量、JSON schema v1 和退出码
-- [Windows 桌面版](docs/windows-desktop.md)：EXE、DPAPI、显式授权、构建与验收
-- [Windows 免安装版](docs/windows-portable.md)：ZIP 解压运行、数据边界、移动与升级
-- [macOS 桌面预览](docs/macos-desktop.md)：手动窗口、系统钥匙串、双架构与未公证限制
-- [Android 手动客户端](docs/android-client.md)：人工验证码、加密账号、先查询再确认提交
-- [Android 运行环境验收](docs/android-feasibility.md)：构建、模拟器、真机与历史验证证据
-- [Windows 脚本指南](docs/windows.md)：旧式 Python 部署、计划任务及迁移
-- [服务器部署](DEPLOYMENT.md)：systemd、权限、timer、日志、升级与回滚
-- [GitHub Actions 指南](GITHUB_ACTIONS.md)：Secrets、多账号、通知和排队延迟
-- [故障排查](docs/troubleshooting.md)：状态 3/4、缓存 session、锁、Actions 和安全报告
-- [安全模型](docs/security.md)：认证、TokenStore、提交安全、日志与支持边界
-- [v2.0.0 发布说明](docs/releases/v2.0.0.md)：已发布资产、相对 v1.1.5 的变化与该版本限制
-- [v2.1.0 预发布说明](docs/releases/v2.1.0.md)：版本变化、交付资产与平台限制
-- [v2.4.1 正式发行说明](docs/releases/v2.4.1.md)：当前下载、Android 1.1.4、升级与支持范围
-- [v2.1.0 历史发布评估](docs/releases/release-readiness.md)：当时的候选来源、证据和待办
-- [开发、CI 与发布](docs/development.md)：模块分工、离线验证、发布边界
-- [贡献指南](CONTRIBUTING.md) / [维护与归属](MAINTAINERS.md)
-
-## 开发与质量门禁
+## 从源码构建与质量门禁
 
 ```bash
+# 1. Rust 工作区校验（MSRV 1.89）
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo deny --frozen check
+
+# 2. Python 测试与契约对照门禁（uv 0.12.15 + Python 3.13）
 uv sync --locked --all-groups --python 3.13
 uv run --locked pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked mypy src/swu_checkin
+uv run --locked mypy src/swu_checkin scripts/release/stage_rust_assets.py tests/test_rust_release_staging.py
 uv lock --check
 ```
 
-普通修改由 `quality` 汇总 Linux、Windows 与 Python 包三组门禁，包括 PowerShell/DPAPI、跨进程运行锁、Actions 语法、systemd units、Unix 状态权限、wheel/sdist 安装与锁定生产依赖审计。仅可信 ImgBot 对指定预览 PNG 的原地修改走独立图片门禁；Markdown 修改仍运行完整三组检查。原生构建支持手动运行，PR 则由 Release 预检的路径规则统一选取，并按精确同一 SHA 调用；PR/手动预检只生成审核材料，不发布。详见 [开发、CI 与发布](docs/development.md)。
+开发规范、CI 门禁与 Release 发布流程详见 [开发、CI 与发布](docs/development.md)、[Rust 切换计划](docs/releases/rust-cutover-plan.md) 与 [跨平台验收清单](docs/releases/rust-acceptance-checklist.md)。
+
+---
+
+## 文档导航
+
+- **[AI Agent 辅助部署指南](docs/agent-deployment.md)**：给 AI Agent 使用的标准化安全部署与升级提示词
+- [快速上手](docs/quickstart.md) / [CLI 与状态码参考](docs/cli-reference.md)
+- [Windows 桌面版](docs/windows-desktop.md) / [Windows 免安装版](docs/windows-portable.md) / [旧脚本迁移](docs/windows.md)
+- [macOS 桌面预览](docs/macos-desktop.md) / [Android 手动客户端](docs/android-client.md) / [Android 运行环境验收](docs/android-feasibility.md)
+- [服务器部署（systemd）](DEPLOYMENT.md) / [GitHub Actions 指南](GITHUB_ACTIONS.md)
+- [故障排查](docs/troubleshooting.md) / [安全模型](docs/security.md) / [OAuth 登录发现](docs/oauth-login-discovery.md)
+- [v3.0.0 发布说明](docs/releases/v3.0.0.md) · [v2.4.1（末代 Python）](docs/releases/v2.4.1.md) · [Rust 切换计划](docs/releases/rust-cutover-plan.md) · [跨平台验收清单](docs/releases/rust-acceptance-checklist.md)
+- [开发、CI 与发布](docs/development.md) / [贡献指南](CONTRIBUTING.md) / [维护与归属](MAINTAINERS.md)
 
 ## 支持、署名与许可证
 
 - 权威仓库：[Maximora-byte/swu-checkin](https://github.com/Maximora-byte/swu-checkin)
 - 版本发布：[GitHub Releases](https://github.com/Maximora-byte/swu-checkin/releases)
-- 问题反馈：[GitHub Issues](https://github.com/Maximora-byte/swu-checkin/issues)
-- 原始项目：[Sorynthia/swu-checkin](https://github.com/Sorynthia/swu-checkin)
-
-报告问题前请阅读 [故障排查](docs/troubleshooting.md)，并只附脱敏结构信息。MatchAll 自有源码、原创应用标志和界面线条图标采用 MatchAll 非商业源码共享许可 1.0，允许个人学习、修改和非商业分发，禁止用于收费代打卡、付费托管等商业服务。分发修改版须保留署名，并以相同许可授权所作修改。分发 APK 等非源码副本时，须同时向接收者免费提供该版本的完整对应源码。上游代码保留 MIT 许可，第三方组件沿用各自许可。完整条款与署名见 [LICENSE](LICENSE)。
