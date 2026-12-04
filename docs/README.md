@@ -1,6 +1,6 @@
 # 文档中心
 
-文档核对日期：2026-10-16。当前稳定发行见 [v2.1.1](releases/v2.1.1.md)。`main` 中的开发/CI 说明以当前源码为准；历史发行说明保留当时版本和验收范围，不作为新包或生产部署的证明。
+文档核对日期：2026-12-04。当前稳定发行见 [v2.4.1](releases/v2.4.1.md)，Rust 原生重写预发布见 [rust-v2.4.1-pre.1](releases/rust-v2.4.1-pre.1.md)。`main` 中的开发/CI 说明以当前源码为准；历史发行说明保留当时版本和验收范围，不作为新包或生产部署的证明。
 
 ## 用户文档
 
@@ -26,6 +26,7 @@
 - [v2.4.1 正式发行说明](releases/v2.4.1.md)：晚间三次调度、验证码 412 重试、安全诊断与 Android 1.1.4
 - [v2.1.1 正式发行说明](releases/v2.1.1.md)：MatchAll、Android 1.0.0、安装与升级
 - [v2.1.0 历史预发布评估](releases/release-readiness.md)：当时的候选变化、平台验证和发布待办
+- [Rust 2.4.1 预发布说明（rust-v2.4.1-pre.1）](releases/rust-v2.4.1-pre.1.md)：Rust 原生全平台预发布资产、校验方式、与 Python v2.4.1 差异及待验收边界
 - [Rust 切换与发布计划](releases/rust-cutover-plan.md)：Rust 工作区架构、预算对照、分阶段切换、回滚与治理边界
 - [Rust 跨平台验收清单](releases/rust-acceptance-checklist.md)：Linux、Windows、macOS、Android 与 Actions 灰度验收步骤
 - [开发、CI 与发布](development.md)：代码结构、离线测试、质量门禁与不同产物

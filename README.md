@@ -26,6 +26,10 @@
 
 安装入口：Android 下载 `SWUCheckin-1.1.4-android.apk`；Windows 下载 `SWUCheckin-2.4.1-win-x64-Setup.exe`，或完整解压 `SWUCheckin-2.4.1-win-x64-Portable.zip`。首次打开后自行输入校园账号并先做只读查询；默认不会签到或启用后台任务。版本范围、升级与校验见 [v2.4.1 说明](docs/releases/v2.4.1.md)。
 
+### Rust 原生重写预发布（`rust-v2.4.1-pre.1`）
+
+Rust 跨平台重写主干（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104)）已合入 `main`：核心签到逻辑、CLI、Windows/macOS 桌面端（Slint）与 Android 原生桥接（UniFFI）均已对齐 v2.4.1 能力，Windows/macOS/Linux 带 OCR 发行包体积相比 Python 基线缩减约 80%–88%。在多平台真机与灰度验收完成前，`Latest Release` 与生产默认工作流（`checkin.yml`、`release.yml`）仍保留 Python `v2.4.1`；如需先行测试 Rust 原生版本，请前往 [`rust-v2.4.1-pre.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/rust-v2.4.1-pre.1) 预发布页下载，并对照 [rust-v2.4.1-pre.1 说明](docs/releases/rust-v2.4.1-pre.1.md)、[切换计划](docs/releases/rust-cutover-plan.md) 与 [验收清单](docs/releases/rust-acceptance-checklist.md)（本预发布不附带 CI 临时 debug Android APK）。
+
 ## Windows 桌面版
 
 桌面功能已通过 [PR #33](https://github.com/Maximora-byte/swu-checkin/pull/33) 合入 `main`：中文窗口、当前用户 DPAPI 保存、只读检测、确认后的手动签到，以及默认关闭的可选定时任务。Windows x64 安装包内置 Python 与运行所需资源，使用者无需另装 Python、uv 或 OCR 模型。
