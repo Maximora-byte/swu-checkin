@@ -1,9 +1,9 @@
-# Rust 迁移切换与发布计划（Draft PR #104）
+# Rust 迁移切换与发布计划（PR #104 / rust-v2.4.1-pre.1）
 
-本文档说明 `Maximora-byte/swu-checkin` 从 Python 2.4.1 / Chaquopy / PyInstaller 基线向 Rust 工作区（分支 `feat/rust-parallel-integration`，Draft PR `#104`）分阶段切换的架构依据、实测指标对照、兼容保证、四阶段切换路线、平台回滚方案与发布治理边界。
+本文档说明 `Maximora-byte/swu-checkin` 从 Python 2.4.1 / Chaquopy / PyInstaller 基线向 Rust 工作区（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104)，Squash 合入 commit `7640cdc`）分阶段切换的架构依据、实测指标对照、兼容保证、四阶段切换路线、平台回滚方案与发布治理边界。
 
 > [!IMPORTANT]
-> PR `#104` 合入 `main` 前及 Phase B 灰度完成前，`.github/workflows/checkin.yml` 与 `.github/workflows/release.yml` 的生产默认实现仍保持为 Python（当前稳定基线 [v2.4.1](v2.4.1.md)）。本文引用的实测字节数均来自 PR `#104` 对应 CI 运行与本地 MSVC 发布构建记录；不把预检或未含 OCR 模型的阶段产物当作最终公开发行资产。
+> PR `#104` 已合入 `main`，当前处于 **Phase B 跨平台验收与预发布阶段**（对应 Pre-release [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md)）。在 Phase B 灰度完成前，`.github/workflows/checkin.yml` 与 `.github/workflows/release.yml` 的生产默认实现继续保持为 Python（当前稳定基线 [v2.4.1](v2.4.1.md)）。本文引用的实测字节数来自 PR `#104` 对应 CI 运行（含完整 OCR 打包与统一 preflight 校验）；未经真实账号与实机验收的预发布产物不直接替代正式生产默认流。
 
 ---
 
@@ -36,19 +36,20 @@
 - macOS arm64 preview artifact：`167,719,830` bytes
 - macOS x86_64 preview artifact：`164,207,655` bytes
 
-### 2.2 Rust 产物实测与目标预算（PR `#104`）
+### 2.2 Rust 产物实测与目标预算（PR `#104` 合并前全量 9 工作流基线）
 
 > [!NOTE]
-> 以下 PR `#104` 已记录的桌面预览跑测字节数来自**未内置 OCR 模型**的早期运行基线；随后工作流已接入 `packaging/rust/ocr-manifest.json`（`ddddocr 1.6.1`）及 `release-rust-preflight.yml` 的 10 包体积/哈希门禁，完整内置 OCR 后的包体大小继续受以下上限严格约束。
+> 以下 PR `#104`（提交 `70e4eb6`）CI 实测字节数均**已包含 `ddddocr 1.6.1` 同源 OCR 模型（`common_old.onnx` + `charset.json`）与 ONNX Runtime `1.23.2`（`no-ocr` CLI 与 Android 除外）**，并通过 `Rust release preflight`（Run `47272097509`）全部 10 包体积/哈希/许可门禁（总staged包 `134,938,544` bytes）。
 
-| 平台与产物 | 预算上限 | PR `#104` 实测数据 | 备注与运行 ID |
+| 平台与产物 | 预算上限 | PR `#104` 实测 artifact 字节数 | 备注与运行 ID |
 | --- | --- | --- | --- |
-| Windows Portable ZIP | `≤ 35 MiB`（含 OCR） | `13,431,268` bytes（未含 OCR 模型） | Run `47258015888`；本地 MSVC release `SWUCheckin.exe` 为 `13,151,744` bytes；`common_old.onnx` 原文件 `13,606,051` bytes（gzip-9 约 `6.77 MB`），完整内置后仍远低于 `35 MiB` 预算 |
-| Windows Setup + bundle artifact | — | `24,634,617` bytes（未含 OCR 模型） | Run `47258015888`；Inno Setup `6.7.3` `lzma2` 固实压缩 |
-| macOS `arm64` preview + CLI artifact | `.app ≤ 35 MiB`，CLI `≤ 6 MiB` | `21,460,029` bytes（未含 OCR 模型） | Run `47258015848`；内置原生 `libonnxruntime.dylib`（`1.23.2`） |
-| macOS `x86_64` preview + CLI artifact | `.app ≤ 35 MiB`，CLI `≤ 6 MiB` | `23,445,810` bytes（未含 OCR 模型） | Run `47258015848`；内置原生 `libonnxruntime.dylib`（`1.23.2`） |
-| Linux CLI `no-ocr` (`x86_64` / `aarch64`) | `≤ 6 MiB`，`GLIBC_<=2.28` | `2,608,632` bytes (`x86_64`) / `2,522,786` bytes (`aarch64`)，`GLIBC_<=2.28` | Run `47258015904`；含 OCR 模板预算 `≤ 25 MiB` |
-| Android dual-ABI debug APK | `≤ 15 MiB` / ABI | `17,041,186` bytes（双 ABI debug APK） | Run `47258015880`；API 24（4 KB）、API 35（4 KB 与 16 KB）KVM 模拟器全量通过；按设计不含 OCR 与 ORT |
+| Windows Portable ZIP | `≤ 35 MiB`（含 OCR） | `20,283,569` bytes（含完整 OCR 模型与 ORT） | Run `47272097349`（相对 Python 缩减约 88%） |
+| Windows Setup + bundle artifact | — | `37,808,661` bytes（含完整 OCR 模型） | Run `47272097349`；Inno Setup `6.7.3` `lzma2` 固实压缩 |
+| macOS `arm64` preview + CLI artifact | `.app ≤ 35 MiB`，CLI `≤ 6 MiB` | `28,321,842` bytes（含完整 OCR 模型与 `libonnxruntime.dylib` `1.23.2`） | Run `47272097236`（通过 Keychain 探活与 `--self-test`） |
+| macOS `x86_64` preview + CLI artifact | `.app ≤ 35 MiB`，CLI `≤ 6 MiB` | `30,299,724` bytes（含完整 OCR 模型与 `libonnxruntime.dylib` `1.23.2`） | Run `47272097236`（通过 Keychain 探活与 `--self-test`） |
+| Linux CLI `no-ocr` (`x86_64` / `aarch64`) | `≤ 6 MiB`，`GLIBC_<=2.28` | `2,608,587` bytes (`x86_64`) / `2,522,197` bytes (`aarch64`)，`GLIBC_<=2.28` | Run `47272097509` |
+| Linux CLI `with-ocr` (`x86_64` / `aarch64`) | `≤ 25 MiB`，`GLIBC_<=2.28` | `17,865,467` bytes (`x86_64`) / `16,743,937` bytes (`aarch64`)，`GLIBC_<=2.28` | Run `47272097509`（含 `common_old.onnx` + `libonnxruntime.so`） |
+| Android dual-ABI debug APK | `≤ 15 MiB` / ABI | `17,041,186` bytes（双 ABI debug APK） | Run `47258015880` / `47272097336` 验证；API 24（4 KB）、API 35（4 KB 与 16 KB）KVM 模拟器全量通过；按设计不含 OCR 与 ORT |
 
 ---
 
@@ -89,15 +90,15 @@
 
 ## 5. 四阶段切换计划
 
-### Phase A：审查并合并 Draft PR `#104` 至 `main`
+### Phase A：审查并合并 PR `#104` 至 `main`（已完成，commit `7640cdc`）
 
 - **门禁要求**：
-  - PR `#104` 的 `ci.yml`（`linux-quality`、`windows-quality`、`package-quality`、`rust-quality`）、`windows-desktop-rust.yml`、`macos-desktop-rust.yml`、`rust-cli.yml`、`rust-cli-packages.yml`、`android-feasibility.yml` 与 `release-rust-preflight.yml` 全部绿灯。
+  - PR `#104` 的 `ci.yml`（`linux-quality`、`windows-quality`、`package-quality`、`rust-quality`）、`windows-desktop-rust.yml`、`macos-desktop-rust.yml`、`rust-cli.yml`、`rust-cli-packages.yml`、`android-feasibility.yml` 与 `release-rust-preflight.yml` 已全部绿灯，并在遵守 `protectmain` 线性历史规则的前提下以 Squash 合入 `main`（其余早期样机与历史冲突 Draft PR `#81`、`#93`、`#98`、`#101` 已关闭）。
   - `cargo deny --frozen check`、`check_slint_boundary.py`、`check_ocr_boundary.py` 与 `diff_cli.py` 全部通过。
 - **生产不变边界**：
   - 合并至 `main` 后，生产自动签到 `.github/workflows/checkin.yml` 与正式发布 `.github/workflows/release.yml` **继续保持 Python 为默认路径**，不立即切换任何用户的自动调度或 Release 资产。
 
-### Phase B：候选预检、10 包资产审计与多平台灰度验收
+### Phase B：候选预检、10 包资产审计与多平台灰度验收（进行中：[`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md)）
 
 - **统一预检与 10 包清单审计**：
   - 在 `main` 运行 [`.github/workflows/release-rust-preflight.yml`](../../.github/workflows/release-rust-preflight.yml)，调用 [`scripts/release/stage_rust_assets.py`](../../scripts/release/stage_rust_assets.py) 生成并审计 `RUST-ASSET-MANIFEST.json`、`RUST-METRICS-SUMMARY.json` 与 10 个发行包（Linux `x86_64`/`aarch64` × `no-ocr`/`with-ocr`、Windows `Portable.zip` + `Setup.exe`、macOS `arm64`/`x86_64` × `preview.zip` + CLI `.tar.gz`）的来源 commit、`source_dirty=false`、`SHA256SUMS.txt`、完整 `LICENSE-INVENTORY.json`（含 `Microsoft.ML.OnnxRuntime` 与 `ddddocr`）、`GLIBC_<=2.28` 与体积上限。
