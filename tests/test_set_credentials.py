@@ -243,7 +243,7 @@ def test_sync_notify_mode_requires_root_without_prompting_for_credentials(monkey
     sync_notify_timer = Mock()
     input_prompt = Mock(side_effect=AssertionError("credential prompt must not run"))
     password_prompt = Mock(side_effect=AssertionError("password prompt must not run"))
-    monkeypatch.setattr(module.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(module.os, "geteuid", lambda: 1000, raising=False)
     monkeypatch.setattr(module, "_sync_notify_timer", sync_notify_timer)
     monkeypatch.setattr("builtins.input", input_prompt)
     monkeypatch.setattr(module.getpass, "getpass", password_prompt)
@@ -269,7 +269,7 @@ def test_normal_credential_setup_reuses_notify_sync_helper(monkeypatch: pytest.M
 
 
 def _prepare_timer_sync(monkeypatch: pytest.MonkeyPatch, module: ModuleType, notify_file: Path) -> Mock:
-    monkeypatch.setattr(module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(module.os, "geteuid", lambda: 0, raising=False)
     monkeypatch.setattr(module, "NOTIFY_FILE", notify_file)
     run = Mock()
     run.return_value.returncode = 0

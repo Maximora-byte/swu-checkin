@@ -5,25 +5,21 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import textwrap
 import tomllib
-import zipfile
 from pathlib import Path
 
 import pytest
 
-import swu_checkin
-
 ROOT = Path(__file__).resolve().parents[1]
 VERIFY_TAG = ROOT / "scripts" / "release" / "verify_release_tag.py"
-VERIFY_ARTIFACTS = ROOT / "scripts" / "release" / "verify_artifacts.py"
+STAGE_RUST_ASSETS = ROOT / "scripts" / "release" / "stage_rust_assets.py"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
-def _load_artifact_verifier():
-    spec = importlib.util.spec_from_file_location("verify_artifacts", VERIFY_ARTIFACTS)
+def _load_stage_rust_assets():
+    spec = importlib.util.spec_from_file_location("stage_rust_assets", STAGE_RUST_ASSETS)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -45,8 +41,10 @@ def _pyproject(tmp_path: Path, version: str = "1.1.0") -> Path:
 def test_package_version_matches_project_metadata():
     with (ROOT / "pyproject.toml").open("rb") as source:
         version = tomllib.load(source)["project"]["version"]
+    with (ROOT / "Cargo.toml").open("rb") as source:
+        workspace_version = tomllib.load(source)["workspace"]["package"]["version"]
 
-    assert swu_checkin.__version__ == version
+    assert version == workspace_version
 
 
 def test_release_tag_matches_project_version(tmp_path: Path):
@@ -203,32 +201,31 @@ def test_required_quality_context_still_aggregates_all_jobs():
     assert "  quality:\n    name: quality" in workflow
     quality = _workflow_job(workflow, "quality")
     assert "if: ${{ always() }}" in quality
-    assert "needs: [changes, preview-quality, linux-quality, windows-quality, package-quality, rust-quality]" in quality
+    assert "needs: [changes, preview-quality, linux-quality, windows-quality, rust-quality]" in quality
     assert "RUST_RESULT: ${{ needs.rust-quality.result }}" in quality
 
 
 @pytest.mark.parametrize(
-    ("preview", "scope", "image", "linux", "windows", "package", "rust", "success"),
+    ("preview", "scope", "image", "linux", "windows", "rust", "success"),
     [
-        ("false", "success", "skipped", "success", "success", "success", "success", True),
-        ("true", "success", "success", "skipped", "skipped", "skipped", "skipped", True),
-        ("true", "failure", "success", "skipped", "skipped", "skipped", "skipped", False),
-        ("true", "success", "failure", "skipped", "skipped", "skipped", "skipped", False),
-        ("true", "success", "skipped", "skipped", "skipped", "skipped", "skipped", False),
-        ("true", "success", "cancelled", "skipped", "skipped", "skipped", "skipped", False),
-        ("true", "success", "success", "failure", "skipped", "skipped", "skipped", False),
-        ("true", "success", "success", "skipped", "skipped", "skipped", "failure", False),
-        ("false", "success", "skipped", "failure", "success", "success", "success", False),
-        ("false", "success", "skipped", "success", "failure", "success", "success", False),
-        ("false", "success", "skipped", "success", "success", "failure", "success", False),
-        ("false", "success", "skipped", "skipped", "success", "success", "success", False),
-        ("false", "success", "skipped", "success", "success", "success", "failure", False),
-        ("false", "success", "skipped", "success", "success", "success", "cancelled", False),
-        ("false", "success", "skipped", "success", "success", "success", "skipped", False),
+        ("false", "success", "skipped", "success", "success", "success", True),
+        ("true", "success", "success", "skipped", "skipped", "skipped", True),
+        ("true", "failure", "success", "skipped", "skipped", "skipped", False),
+        ("true", "success", "failure", "skipped", "skipped", "skipped", False),
+        ("true", "success", "skipped", "skipped", "skipped", "skipped", False),
+        ("true", "success", "cancelled", "skipped", "skipped", "skipped", False),
+        ("true", "success", "success", "failure", "skipped", "skipped", False),
+        ("true", "success", "success", "skipped", "skipped", "failure", False),
+        ("false", "success", "skipped", "failure", "success", "success", False),
+        ("false", "success", "skipped", "success", "failure", "success", False),
+        ("false", "success", "skipped", "skipped", "success", "success", False),
+        ("false", "success", "skipped", "success", "success", "failure", False),
+        ("false", "success", "skipped", "success", "success", "cancelled", False),
+        ("false", "success", "skipped", "success", "success", "skipped", False),
     ],
 )
 def test_quality_gate_executes_real_shell_and_rejects_incomplete_checks(
-    preview, scope, image, linux, windows, package, rust, success
+    preview, scope, image, linux, windows, rust, success
 ):
     quality = _workflow_job(CI_WORKFLOW.read_text(encoding="utf-8"), "quality")
     script = textwrap.dedent(quality.split("        run: |\n", 1)[1])
@@ -244,31 +241,10 @@ def test_quality_gate_executes_real_shell_and_rejects_incomplete_checks(
         "PREVIEW_RESULT": image,
         "LINUX_RESULT": linux,
         "WINDOWS_RESULT": windows,
-        "PACKAGE_RESULT": package,
         "RUST_RESULT": rust,
     }
     result = subprocess.run([bash, "-e", "-o", "pipefail", "-c", script], env=env, capture_output=True, check=False)
     assert (result.returncode == 0) == success
-
-
-def test_artifact_verifier_smokes_wheel_and_sdist_separately(monkeypatch, tmp_path: Path):
-    verifier = _load_artifact_verifier()
-    wheel = tmp_path / "swu_checkin-1.1.0-py3-none-any.whl"
-    sdist = tmp_path / "swu_checkin-1.1.0.tar.gz"
-    with zipfile.ZipFile(wheel, mode="w"):
-        pass
-    with tarfile.open(sdist, mode="w:gz"):
-        pass
-    calls: list[tuple[Path, str]] = []
-    monkeypatch.setattr(
-        verifier,
-        "_smoke_install",
-        lambda artifact, _version, _uv, label: calls.append((artifact, label)),
-    )
-
-    verifier.verify_artifacts(tmp_path, "1.1.0", "uv")
-
-    assert calls == [(wheel.resolve(), "wheel"), (sdist.resolve(), "sdist")]
 
 
 @pytest.mark.parametrize(
@@ -292,80 +268,10 @@ def test_artifact_verifier_smokes_wheel_and_sdist_separately(monkeypatch, tmp_pa
         "",
         ".",
         "package/../escape",
-        "package/.git/config",
-        "package/.GIT/config",
-        "package/.venv/bin/python",
-        "package/.pytest_cache/state",
-        "package/__pycache__/module.pyc",
-        "package/.env",
-        "package/.ENV",
-        "package/credentials.env",
-        "package/notify.env",
-        "package/auth-token-cache",
-        "package/status.json",
-        "package/secrets/token",
-        "package/private.key",
-        "package/private.pem",
-        "package/private.PEM",
     ],
 )
 def test_archive_verifier_rejects_private_or_unsafe_paths(tmp_path: Path, member: str):
-    verifier = _load_artifact_verifier()
+    stager = _load_stage_rust_assets()
 
     with pytest.raises(RuntimeError):
-        verifier._verify_archive_members(tmp_path / "artifact.tar.gz", [member])
-
-
-def test_archive_verifier_accepts_normal_wheel_and_sdist_members(tmp_path: Path):
-    verifier = _load_artifact_verifier()
-
-    verifier._verify_archive_members(
-        tmp_path / "artifact.whl",
-        [
-            "swu_checkin/__init__.py",
-            "swu_checkin-2.1.0.dist-info/METADATA",
-            "swu_checkin-2.1.0.dist-info/licenses/LICENSE",
-        ],
-    )
-    verifier._verify_archive_members(
-        tmp_path / "artifact.tar.gz", ["swu_checkin-2.1.0/", "./swu_checkin-2.1.0/src/swu_checkin/cli.py"]
-    )
-
-
-@pytest.mark.parametrize("members", [["package/file", "package/file"], ["package/file", "package/FILE"]])
-def test_archive_verifier_rejects_duplicate_portable_paths(tmp_path: Path, members: list[str]):
-    verifier = _load_artifact_verifier()
-
-    with pytest.raises(RuntimeError, match="duplicate portable archive path"):
-        verifier._verify_archive_members(tmp_path / "artifact.whl", members)
-
-
-@pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo"])
-def test_archive_verifier_rejects_tar_links_and_special_files(tmp_path: Path, kind: str):
-    verifier = _load_artifact_verifier()
-    wheel, sdist = tmp_path / "empty.whl", tmp_path / "unsafe.tar.gz"
-    with zipfile.ZipFile(wheel, "w"):
-        pass
-    with tarfile.open(sdist, "w:gz") as archive:
-        entry = tarfile.TarInfo("package/link")
-        entry.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE}[kind]
-        entry.linkname = "../../escape"
-        archive.addfile(entry)
-
-    with pytest.raises(RuntimeError, match="links or special files"):
-        verifier._verify_archives(wheel, sdist)
-
-
-def test_archive_verifier_rejects_zip_symlinks(tmp_path: Path):
-    verifier = _load_artifact_verifier()
-    wheel, sdist = tmp_path / "unsafe.whl", tmp_path / "empty.tar.gz"
-    with tarfile.open(sdist, "w:gz"):
-        pass
-    with zipfile.ZipFile(wheel, "w") as archive:
-        entry = zipfile.ZipInfo("package/link")
-        entry.create_system = 3
-        entry.external_attr = 0o120777 << 16
-        archive.writestr(entry, "../../escape")
-
-    with pytest.raises(RuntimeError, match="symbolic links"):
-        verifier._verify_archives(wheel, sdist)
+        stager.safe_archive_path(tmp_path / "artifact.tar.gz", member)

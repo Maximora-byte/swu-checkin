@@ -237,6 +237,11 @@ impl MacOSKeychain {
 }
 
 #[cfg(target_os = "macos")]
+pub fn run_ci_keychain_smoke() -> Result<(), KeychainError> {
+    native::run_ci_keychain_smoke()
+}
+
+#[cfg(target_os = "macos")]
 mod native {
     use super::*;
     use std::ffi::{CString, c_char, c_void};
@@ -298,6 +303,8 @@ mod native {
         static kSecMatchSearchList: CFTypeRef;
 
         fn SecKeychainCopyDefault(keychain: *mut CFTypeRef) -> OSStatus;
+        fn SecKeychainGetUserInteractionAllowed(state: *mut u8) -> OSStatus;
+        fn SecKeychainSetUserInteractionAllowed(state: u8) -> OSStatus;
         fn SecItemAdd(attributes: CFTypeRef, result: *mut CFTypeRef) -> OSStatus;
         fn SecItemUpdate(query: CFTypeRef, attributes_to_update: CFTypeRef) -> OSStatus;
         fn SecItemCopyMatching(query: CFTypeRef, result: *mut CFTypeRef) -> OSStatus;
@@ -517,5 +524,91 @@ mod native {
             // SAFETY: query is a valid CFDictionaryRef alive until scope drops.
             unsafe { SecItemDelete(query.cast()) }
         }
+    }
+
+    struct InteractionGuard(u8);
+
+    impl Drop for InteractionGuard {
+        fn drop(&mut self) {
+            // SAFETY: restores the process-local Keychain UI flag captured on entry.
+            unsafe {
+                let _ = SecKeychainSetUserInteractionAllowed(self.0);
+            }
+        }
+    }
+
+    struct SmokeBinding {
+        service: String,
+        account: &'static str,
+    }
+
+    impl KeychainBinding for SmokeBinding {
+        fn add(&self, _service: &str, _account: &str, data: &[u8]) -> i32 {
+            NATIVE_BINDING.add(&self.service, self.account, data)
+        }
+
+        fn update(&self, _service: &str, _account: &str, data: &[u8]) -> i32 {
+            NATIVE_BINDING.update(&self.service, self.account, data)
+        }
+
+        fn copy(&self, _service: &str, _account: &str) -> (i32, Option<Vec<u8>>) {
+            NATIVE_BINDING.copy(&self.service, self.account)
+        }
+
+        fn delete(&self, _service: &str, _account: &str) -> i32 {
+            NATIVE_BINDING.delete(&self.service, self.account)
+        }
+    }
+
+    struct DeleteGuard<'a>(&'a MacOSKeychain);
+
+    impl Drop for DeleteGuard<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.delete();
+        }
+    }
+
+    pub(super) fn run_ci_keychain_smoke() -> Result<(), KeychainError> {
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+            || std::env::var("RUNNER_OS").as_deref() != Ok("macOS")
+        {
+            return Err(KeychainError::new(KeychainErrorCode::Unavailable));
+        }
+        let mut previous: u8 = 1;
+        // SAFETY: process-local flag query and disable; never unlocks or alters Keychain ACLs.
+        unsafe {
+            check_status(SecKeychainGetUserInteractionAllowed(&mut previous))?;
+            check_status(SecKeychainSetUserInteractionAllowed(0))?;
+        }
+        let _interaction_guard = InteractionGuard(previous);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let service = format!(
+            "io.github.maximora-byte.swu-checkin.ci.{nanos}-{}",
+            std::process::id()
+        );
+        let store = MacOSKeychain::with_binding(Box::new(SmokeBinding {
+            service,
+            account: "synthetic-smoke-only",
+        }));
+        let _delete_guard = DeleteGuard(&store);
+        if store.load()?.is_some() {
+            return Err(KeychainError::new(KeychainErrorCode::OperationFailed));
+        }
+        store.save("synthetic-user-1", "synthetic-secret-1")?;
+        if store.load()? != Some(("synthetic-user-1".into(), "synthetic-secret-1".into())) {
+            return Err(KeychainError::new(KeychainErrorCode::OperationFailed));
+        }
+        store.save("synthetic-user-2", "synthetic-secret-2")?;
+        if store.load()? != Some(("synthetic-user-2".into(), "synthetic-secret-2".into())) {
+            return Err(KeychainError::new(KeychainErrorCode::OperationFailed));
+        }
+        store.delete()?;
+        if store.load()?.is_some() {
+            return Err(KeychainError::new(KeychainErrorCode::OperationFailed));
+        }
+        store.delete()?;
+        Ok(())
     }
 }

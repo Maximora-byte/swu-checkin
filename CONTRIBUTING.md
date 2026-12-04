@@ -23,8 +23,8 @@
 
 ### 代码规范
 
-- Python 代码通过 Ruff lint、格式检查及 `mypy src/swu_checkin`
-- 使用 Python 3.13 和仓库中的 `uv.lock`，不要无故更新依赖锁
+- Rust 代码通过 `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、workspace 测试以及 MSRV `1.89.0` 编译检查
+- CI/发布/测试中的 Python 辅助代码通过 Ruff lint、格式检查与 `mypy`，使用 Python 3.13 和仓库中的 `uv.lock`，不要无故更新依赖锁
 - 提交信息使用清晰的中文或英文描述
 - 添加必要的注释和文档
 - 不得加入定位伪造、反检测、凭据收集或降低 OAuth/CAS 安全校验的改动
@@ -45,24 +45,28 @@
 
 ## 开发环境
 
-### Python 项目
+### Rust 工作区与 Python 辅助工具
 
-代码结构、平台边界和完整验证步骤见 [开发与发布](docs/development.md)。推荐使用与 CI 相同的 uv 0.12.15 和 Python 3.13，按锁文件安装全部开发依赖：
+代码结构、平台边界和完整验证步骤见 [开发与发布](docs/development.md)。推荐使用与 CI 相同的 Rust `1.89.0`+、uv `0.12.15` 和 Python `3.13` 运行工作区与辅助工具验证：
 
 ```bash
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
+cargo +1.89.0 check --locked --workspace
 uv sync --locked --all-groups --python 3.13
 uv run --locked pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked mypy src/swu_checkin
+uv run --locked mypy scripts/release/stage_rust_assets.py scripts/release/verify_release_tag.py scripts/rust/prepare_ocr_assets.py tests/test_rust_release_staging.py
 uv lock --check
 ```
 
 这些测试使用合成数据或模拟接口，不需要真实学校账号。`probe` / `doctor` / `setup` 会访问学校服务，`run` 或无参数 CLI 会正式签到，不能拿它们代替离线测试。
 
-普通 CI 由 `changes` 选择检查范围：通常执行 `linux-quality`、`windows-quality`、`package-quality`；仅可信 ImgBot 对指定预览 PNG 的原地修改走 `preview-quality`，由 `quality` 按所选路径汇总。普通 Markdown 修改仍走完整三组检查；另有 actionlint、systemd 单元校验、Unix DAC 权限测试、Windows PowerShell/DPAPI、跨进程锁、wheel/sdist 安装 smoke 和生产依赖漏洞审计。原生工作流只保留手动运行与 `workflow_call(ref)`；PR 的路径过滤由 `release.yml` 统一负责，再按精确同一 SHA 调用 Windows、macOS 和 Android，避免重复构建，并审核实际安装包及许可来源。它们仍不属于普通 `quality` 的依赖；是否触发以各 workflow 的实际路径规则为准。PR 预检不发布且不接触发行签名秘密。请勿删除或跳过安全测试，也不要把未执行的平台检查记作通过。
+普通 CI 由 `changes` 选择检查范围：通常执行 `linux-quality`、`windows-quality` 与 `rust-quality`；仅可信 ImgBot 对指定预览 PNG 的原地修改走 `preview-quality`，由 `quality` 按所选路径汇总。普通 Markdown 修改仍走完整三组检查；另有 actionlint、systemd 单元校验、Unix DAC 权限测试、Windows PowerShell/Android 签名保管校验、Rust workspace/clippy/cargo-deny/MSRV 与边界检查。原生工作流只保留手动运行与 `workflow_call(ref)`；PR 的路径过滤由 `release.yml` 统一负责，再按精确同一 SHA 调用 Linux CLI、Windows、macOS 和 Android，避免重复构建，并审核实际安装包及许可来源。它们仍不属于普通 `quality` 的依赖；是否触发以各 workflow 的实际路径规则为准。PR 预检不发布且不接触发行签名秘密。请勿删除或跳过安全测试，也不要把未执行的平台检查记作通过。
 
-当前源码的 Python/Windows 版本为 **2.4.1**，Android 为 **1.1.4 / versionCode=10**；实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本准备与草稿不等于已公开。[发行说明](docs/releases/v2.4.1.md)记录下载、升级和平台限制。[v2.1.0 说明](docs/releases/v2.1.0.md)与 [发布准备](docs/releases/release-readiness.md)仅保留当时的历史证据。三段数字版本配合 GitHub Pre-release 属性使用，不能直接改为 `2.1.0rc1` 后假设 Windows 安装器仍接受。版本、锁文件、内嵌许可证或签名变化均须审核变化后的实际包。已发布 tag 和资产不可用不同代码重新打包覆盖。
+当前源码的 Rust 工作区（CLI/Windows/macOS）版本为 **3.0.1**，Android 为 **2.0.1 / versionCode=12**；实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本准备与草稿不等于已公开。末代 Python 实现已归档在分支 `archive/python-v2.4.1` 与标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。[v3.0.1 发行说明](docs/releases/v3.0.1.md)记录最新下载、升级和平台限制；[v2.1.0 说明](docs/releases/v2.1.0.md)与 [发布准备](docs/releases/release-readiness.md)仅保留当时的历史证据。三段数字版本配合 GitHub Pre-release 属性使用，不能直接改为 `2.1.0rc1` 后假设 Windows 安装器仍接受。版本、锁文件、内嵌许可证或签名变化均须审核变化后的实际包。已发布 tag 和资产不可用不同代码重新打包覆盖。
 
 ## 行为准则
 

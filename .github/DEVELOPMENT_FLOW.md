@@ -11,7 +11,7 @@ Doppler → dev: 本地应用 / ci: 专用测试 / prd: 经授权的服务器
 
 1. 明确需求、验收条件和允许修改的组件；读取 AGENTS.md。
 2. 在独立分支实现；Copilot Student 使用当前支持的 Auto 模型。给提示词提供源码与合成测试数据，不提供密钥、用户数据或生产日志。
-3. 本地执行当前项目的必要检查：uv sync --locked --all-groups --python 3.13; uv run --locked pytest -q; uv run --locked ruff check .; uv run --locked ruff format --check .; uv run --locked mypy src/swu_checkin; uv lock --check. POSIX integration checks need Linux.
+3. 本地执行当前项目的必要检查：`cargo fmt --all -- --check; cargo clippy --locked --workspace --all-targets -- -D warnings; cargo test --locked --workspace --all-targets; cargo +1.89.0 check --locked --workspace; uv sync --locked --all-groups --python 3.13; uv run --locked pytest -q; uv run --locked ruff check .; uv run --locked ruff format --check .; uv run --locked mypy scripts/release/stage_rust_assets.py scripts/release/verify_release_tag.py scripts/rust/prepare_ocr_assets.py tests/test_rust_release_staging.py; uv lock --check`。POSIX integration checks need Linux.
 4. 创建小范围 PR，说明行为、检查结果、迁移和回滚影响。CI 继续使用现有矩阵、路径选择与取消旧运行机制。
 5. 人工代码 PR 准备好时，按需请求一次 Copilot review；普通图片、依赖和文档 bot PR 不默认请求。自动审查、每次 push 审查和付费超额默认关闭。
 6. 检查 Codecov 与 CI 结果后人工审核。合并不触发生产部署许可。

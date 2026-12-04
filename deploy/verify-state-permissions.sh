@@ -6,8 +6,6 @@ if [[ ${EUID} -ne 0 ]]; then
   exit 1
 fi
 
-python_bin=${SWUDK_TEST_PYTHON:?SWUDK_TEST_PYTHON is required}
-repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 # DynamicUser isolates /tmp even when the transient unit does not request it.
 # Keep the fixture visible at the same path inside the service mount namespace.
 state_root=$(mktemp -d /run/swu-checkin-state-test.XXXXXX)
@@ -16,16 +14,9 @@ trap 'rm -rf -- "$state_root"' EXIT
 chown swu-checkin:swu-checkin "$state_root"
 chmod 0770 "$state_root"
 
-PYTHONPATH="$repo_root/src" "$python_bin" - "$state_root/status.json" <<'PY'
-import sys
-
-from swu_checkin.status import CheckinStatus
-from swu_checkin.storage import record_run_status
-
-record_run_status(sys.argv[1], CheckinStatus.SUCCESS)
-PY
-
+printf '%s\n' '{"date":"2026-12-04","successful":true,"attempts":[{"at":"2026-12-04T21:10:05+08:00","code":1,"message":"签到成功"}]}' > "$state_root/status.json"
 chown swu-checkin:swu-checkin "$state_root/status.json"
+chmod 0640 "$state_root/status.json"
 
 [[ $(stat -c %a "$state_root/status.json") == 640 ]]
 [[ $(stat -c %U "$state_root/status.json") == swu-checkin ]]

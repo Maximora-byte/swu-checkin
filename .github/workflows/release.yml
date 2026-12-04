@@ -6,7 +6,6 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
-      - "src/**"
       - "tests/**"
       - "packaging/**"
       - "scripts/release/**"
@@ -101,20 +100,13 @@ jobs:
           echo "version=$project_version" >> "$GITHUB_OUTPUT"
           echo "channel=$release_channel" >> "$GITHUB_OUTPUT"
 
-      - name: Run full Python quality gates and production audit
+      - name: Run Python tooling quality gates and lock check
         run: |
           uv run --locked pytest -q
           uv run --locked ruff check .
           uv run --locked ruff format --check .
-          uv run --locked mypy src/swu_checkin scripts/release/stage_rust_assets.py tests/test_rust_release_staging.py
+          uv run --locked mypy scripts/release/stage_rust_assets.py scripts/release/verify_release_tag.py scripts/rust/prepare_ocr_assets.py tests/test_rust_release_staging.py
           uv lock --check
-          uv export --locked --no-dev --no-emit-project --format requirements-txt \
-            | uv run --locked pip-audit -r /dev/stdin
-
-      - name: Build and verify legacy Python wheel and sdist compatibility
-        run: |
-          uv build
-          uv run --locked python scripts/release/verify_artifacts.py --expected-version "$PROJECT_VERSION"
 
   linux-cli:
     needs: build-verify

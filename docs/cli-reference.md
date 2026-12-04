@@ -31,7 +31,7 @@ swu-checkin import-token --stdin
 swu-checkin clear-token
 ```
 
-Rust 源码环境可运行 `cargo run --locked -p swu-cli -- --help`。旧 Python 参考包仍保留 `uv run --locked --no-dev` / `python -m swu_checkin.check_in` 兼容入口。
+Rust 源码环境可运行 `cargo run --locked -p swu-cli -- --help`。原 Python 兼容包与旧入口已归档至分支 `archive/python-v2.4.1` 与标签 `v2.4.1`。
 
 ### 参数与兼容形式
 
@@ -151,35 +151,6 @@ Windows 桌面后端显式使用 `%LOCALAPPDATA%\SWUCheckin` 下的 DPAPI cache 
 
 普通 CLI 只在设置 `SWUDK_STATUS_FILE` 后记录正式结果。状态文件与 schema v1 CLI 结果不是同一种 JSON：它保存上海日期、最近最多 10 条正式调用的时间/状态/固定消息，以及这些记录中是否出现成功终态；不逐条记录内部业务重试，也不存账号或 token。写状态失败不会改变已得到的远端结果，CLI 会输出安全警告。读取状态不访问学校，也不判断所存日期是不是今天。
 
-## Python API
+## 原生工作区与历史 Python API 归档
 
-历史状态枚举接口：
-
-```python
-import os
-
-from swu_checkin.check_in import check_in, check_in_with_retry, probe_check_in
-
-status = probe_check_in(
-    os.environ["SWUDK_USERNAME"],
-    os.environ["SWUDK_PASSWORD"],
-)
-```
-
-`check_in` 执行一次业务尝试，`check_in_with_retry` 使用外层重试策略，`probe_check_in` 只读；三者返回 `CheckinStatus`。`probe_check_in` 不在包根导出。
-
-> [!NOTE]
-> 以上三个函数以及 `swu_checkin.get_info`（现为 `swu_checkin.login` 的别名）中的 `get_token` / `get_student_id` / `get_dormitory` / `get_transition_today` 已标记弃用，调用时会发出 `DeprecationWarning`，行为不变。新代码请使用返回 `CheckinResult` 的 `run_checkin` / `run_probe`，以及 `swu_checkin.login.authenticate_token`。
-
-结构化接口从包根导入：
-
-```python
-import os
-
-from swu_checkin import run_probe
-
-result = run_probe(os.environ["SWUDK_USERNAME"], os.environ["SWUDK_PASSWORD"])
-print(result.to_json())
-```
-
-包根 `run_checkin`、`run_probe` 返回 `CheckinResult`，包含 attempts、duration 和 mode。直接调用这些 Python 业务 API 不自动获取 CLI/桌面运行锁、不写运行状态，也不读取 CLI 的只读环境开关。需要这些执行保护的用户应使用 CLI/桌面入口；嵌入方必须自行管理互斥、授权与结果存储。
+`v3.0.0+` 已全面切换为原生 Rust 实现，原 `swu_checkin.*` Python 业务包与兼容 API 已从 `main` 移除并归档至分支 `archive/python-v2.4.1` / 标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。在 `main` 中如需编程或脚本调用，请直接使用原生命令行入口 `swu-checkin run --json` / `swu-checkin probe --json`，或通过 Rust 工作区 crate（`crates/swu-core` 与 `crates/swu-android-ffi`）调用；CLI 与桌面/Android 运行时共用的执行锁、token cache 与状态写入契约见上文说明。

@@ -1,6 +1,6 @@
 # SWU OAuth login discovery
 
-This document follows the 2.4.1 source maintained by MatchAll. See [release notes](releases/v2.4.1.md). On 2026-10-03 the account owner reported successful read-only Android school authentication/query with no current check-in task. This report does not establish real submission or all-device compatibility; CI authentication uses synthetic fixtures.
+This document describes the authentication flow implemented in [`crates/swu-core/src/oauth_flow.rs`](../crates/swu-core/src/oauth_flow.rs) (originally established by the MatchAll-maintained 2.4.1 source, now archived on branch `archive/python-v2.4.1` and tag [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1); see [release notes](releases/v2.4.1.md)). On 2026-10-03 the account owner reported successful read-only Android school authentication/query with no current check-in task. This report does not establish real submission or all-device compatibility; CI authentication uses synthetic fixtures.
 
 > This document describes the authentication implementation independently maintained in [Maximora-byte/swu-checkin](https://github.com/Maximora-byte/swu-checkin). It is not an SWU protocol specification and is not maintained by the original upstream project. Report regressions to the [current repository issue tracker](https://github.com/Maximora-byte/swu-checkin/issues) with structural, redacted evidence only.
 
@@ -12,7 +12,7 @@ The current implementation starts from one fixed SWU application entry and disco
 
 ## Runtime source of truth
 
-`src/swu_checkin/oauth_flow.py` performs these bounded steps:
+`crates/swu-core/src/oauth_flow.rs` performs these bounded steps:
 
 ```text
 trusted SWU application entry

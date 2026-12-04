@@ -9,25 +9,39 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import re
 import shutil
 import tarfile
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-try:
-    from verify_artifacts import safe_archive_path
-except ImportError:
-    _verify_spec = importlib.util.spec_from_file_location(
-        "verify_artifacts", Path(__file__).resolve().with_name("verify_artifacts.py")
-    )
-    assert _verify_spec is not None and _verify_spec.loader is not None
-    _verify_mod = importlib.util.module_from_spec(_verify_spec)
-    _verify_spec.loader.exec_module(_verify_mod)
-    safe_archive_path = _verify_mod.safe_archive_path
+
+def safe_archive_path(artifact: Path, name: str) -> PurePosixPath:
+    """Check portable archive names independently of the verifier's host OS.
+
+    Reject Windows roots, drive-relative names and alternate separators too: those
+    acquire different meanings when an archive is opened on Windows. Colons also
+    create NTFS alternate data streams.
+    """
+    path = PurePosixPath(name)
+    windows_path = PureWindowsPath(name)
+    if (
+        not name
+        or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        or "\\" in name
+        or ":" in name
+        or path.is_absolute()
+        or windows_path.drive
+        or windows_path.root
+        or ".." in path.parts
+        or path == PurePosixPath(".")
+        or any(part.endswith((".", " ")) for part in path.parts)
+    ):
+        raise RuntimeError(f"unsafe archive path in {artifact.name}")
+    return path
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MIB = 1024 * 1024

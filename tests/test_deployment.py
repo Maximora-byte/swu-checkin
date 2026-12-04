@@ -74,7 +74,8 @@ def test_actions_use_locked_dependencies_and_shanghai_timezone():
     assert "uv sync --locked --all-groups --python 3.13" in ci
     assert "actionlint/cmd/actionlint@v1.7.7" in ci
     assert "systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer" in ci
-    assert "uv run --locked pip-audit -r /dev/stdin" in ci
+    assert "systemd-analyze verify deploy/systemd-rust/*.service deploy/systemd-rust/*.timer" in ci
+    assert "uv lock --check" in ci
     assert "verify-state-permissions.sh" in ci
 
 
@@ -87,10 +88,14 @@ def test_actions_treat_status_5_as_success_and_fail_on_real_errors():
     assert "exit 1" in workflow
 
 
-def test_console_script_uses_the_single_cli_entrypoint():
-    project = _read("pyproject.toml")
+def test_systemd_units_invoke_rust_cli_and_workspace_defines_single_cli():
+    unit = _read("deploy/systemd/swu-checkin.service")
+    cargo = _read("Cargo.toml")
 
-    assert 'swu-checkin = "swu_checkin.cli:main"' in project
+    assert "ExecStart=/opt/swu-checkin-rust/bin/swu-checkin run" in unit
+    assert ".venv" not in unit
+    assert "python" not in unit.lower()
+    assert '"crates/swu-cli"' in cargo
 
 
 def test_telegram_deployment_uses_notify_preflight_instead_of_direct_enable():

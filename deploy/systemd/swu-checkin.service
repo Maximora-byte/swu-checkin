@@ -9,17 +9,17 @@ ConditionPathExists=/etc/swu-checkin/credentials.env
 Type=oneshot
 User=swu-checkin
 Group=swu-checkin
-WorkingDirectory=/opt/swu-checkin
+WorkingDirectory=/opt/swu-checkin-rust
 EnvironmentFile=/etc/swu-checkin/credentials.env
 Environment=TZ=Asia/Shanghai
-Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=SWUDK_MAX_ATTEMPTS=3
 Environment=SWUDK_RETRY_DELAY=8
 Environment=SWUDK_STATUS_FILE=/var/lib/swu-checkin/status.json
 Environment=SWUDK_LOCK_FILE=/var/lib/swu-checkin/checkin.lock
-ExecStart=/opt/swu-checkin/.venv/bin/swu-checkin
+ExecStart=/opt/swu-checkin-rust/bin/swu-checkin run
 StateDirectory=swu-checkin
 StateDirectoryMode=0770
+KillMode=control-group
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

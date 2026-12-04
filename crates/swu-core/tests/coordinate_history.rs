@@ -34,47 +34,41 @@ fn matches_exported_history_vectors() {
 }
 
 #[test]
-fn python_rust_read_and_write_the_same_bytes() {
+fn reads_legacy_v1_and_writes_canonical_v2_json_bytes() {
+    use sha2::{Digest, Sha256};
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.json");
-    let python = |script: &str| {
-        let mut command = if let Some(executable) = std::env::var_os("SWU_TEST_PYTHON") {
-            std::process::Command::new(executable)
-        } else {
-            let mut uv = std::process::Command::new("uv");
-            uv.args(["run", "--locked", "python"]);
-            uv
-        };
-        assert!(
-            command
-                .args(["-c", script])
-                .arg(&path)
-                .arg(BUILDING)
-                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-                .env(
-                    "PYTHONPATH",
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../src")
-                )
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    python(
-        r#"
-import json, sys
-from pathlib import Path
-from swu_checkin.coordinate_history import CoordinateHistoryStore, Coordinates
-p, building = Path(sys.argv[1]), sys.argv[2]
-CoordinateHistoryStore(p).record(building, Coordinates(29.821, 106.425), source="school")
-data = json.loads(p.read_bytes())
-data["version"] = 1
-data["entries"].append(dict(data["entries"][0], source="map", latitude=29.825))
-p.write_text(json.dumps(data), encoding="utf-8")
-"#,
-    );
+    let key = format!("{:x}", Sha256::digest(BUILDING.as_bytes()));
+    let legacy_v1 = serde_json::json!({
+        "version": 1,
+        "entries": [
+            {
+                "building_key": key,
+                "latitude": POINT.latitude,
+                "longitude": POINT.longitude,
+                "source": "school",
+                "recorded_at": "2026-12-04T21:10:00+08:00"
+            },
+            {
+                "building_key": key,
+                "latitude": 29.825,
+                "longitude": 106.425,
+                "source": "map",
+                "recorded_at": "2026-12-04T21:11:00+08:00"
+            }
+        ]
+    });
+    fs::write(&path, serde_json::to_vec(&legacy_v1).unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
     let store = FileCoordinateHistoryStore::new(&path);
     assert!(store.load_latest(BUILDING) == Some(POINT));
+
     let new = Coordinates {
         latitude: 29.824,
         longitude: 106.428,
@@ -90,27 +84,25 @@ p.write_text(json.dumps(data), encoding="utf-8")
             CoordinateSource::Map,
         )
         .unwrap();
-    python(
-        r#"
-import json, os, sys
-from pathlib import Path
-from swu_checkin.coordinate_history import CoordinateHistoryStore, Coordinates
-p, building = Path(sys.argv[1]), sys.argv[2]
-assert CoordinateHistoryStore(p).load_latest(building) == Coordinates(29.824, 106.428)
-data = json.loads(p.read_bytes())
-assert [e["source"] for e in data["entries"]] == ["school","map","map"]
-assert data["version"] == 2
-assert p.read_bytes() == (json.dumps(data,ensure_ascii=False,separators=(",",":"))+os.linesep).encode()
-CoordinateHistoryStore(p).record(building, Coordinates(29.826,106.427),source="school")
-"#,
-    );
-    assert!(
-        store.load_latest(BUILDING)
-            == Some(Coordinates {
-                latitude: 29.826,
-                longitude: 106.427
-            })
-    );
+
+    let raw = fs::read_to_string(&path).unwrap();
+    let expected_nl = if cfg!(windows) { "\r\n" } else { "\n" };
+    assert!(raw.ends_with(expected_nl));
+    let body = raw.trim_end_matches(expected_nl);
+    assert!(!body.contains(": ") && !body.contains(", "));
+    assert!(body.contains("1e-05"));
+    assert!(body.contains("-1.3e-07"));
+
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(parsed["version"], 2);
+    let sources: Vec<&str> = parsed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources, ["school", "map", "map"]);
+    assert!(store.load_latest(BUILDING) == Some(new));
 }
 
 #[test]

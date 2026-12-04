@@ -84,7 +84,7 @@ Windows x64 桌面版由 MatchAll 维护，项目当前正式版本 **3.0.1**；
 
 ## CI 与离线冒烟测试
 
-[Windows Rust Desktop 工作流](../.github/workflows/windows-desktop-rust.yml) 支持手动运行与 `release.yml` 的 `workflow_call(ref)`。PR 路径过滤与版本发布暂存由 [`release.yml`](../.github/workflows/release.yml) 统一调度。工作流运行构建脚本与冻结 EXE `--self-test`，生成 Setup 与 Portable ZIP，随后调用 `scripts/windows/verify-install.ps1` 与 `scripts/windows/verify-rust-upgrade.ps1` 验证：
+[Windows Rust Desktop 工作流](../.github/workflows/windows-desktop-rust.yml) 支持手动运行与 `release.yml` 的 `workflow_call(ref)`。PR 路径过滤与版本发布暂存由 [`release.yml`](../.github/workflows/release.yml) 统一调度。工作流运行 `scripts/windows/build-rust.ps1` 生成 Setup 与 Portable ZIP，随后在隔离目录解压 Portable ZIP 运行 `SWUCheckin.exe --self-test` 与 `swu-checkin.exe --help` 冒烟验证（本地/人工安装与原地升级验证可使用 `scripts/windows/verify-rust-upgrade.ps1`）：
 
 - `--self-test`（合成数据验证 OCR 模型完整性、`onnxruntime.dll` 推理、上海时区、TLS 根证书、DPAPI 往返、0 字节 `LockFileEx` 锁与只读随机任务查询，不访问学校）
 - 一次性 GitHub-hosted Windows runner 上的无害 `SWUCheckin-CI-*` COM 任务 XML 写入/查询/删除流程，以及受限标准权限下的 Setup 安装、Slint 主窗口响应/关闭/重开、无黑框 `--scheduled` 检查与完整卸载清理
