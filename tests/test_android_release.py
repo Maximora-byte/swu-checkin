@@ -31,14 +31,14 @@ def test_release_acceptance_preserves_existing_data(text, code):
 
 def test_release_manifest_rejects_debug_and_old_versions():
     manifest = (
-        "package: name='io.github.maximorabyte.swucheckin' versionCode='10' versionName='1.1.4'\n"
+        "package: name='io.github.maximorabyte.swucheckin' versionCode='11' versionName='2.0.0'\n"
         "sdkVersion:'24'\ntargetSdkVersion:'36'\n"
     )
     verify_manifest(manifest)
     verify_manifest(manifest.replace("sdkVersion:", "minSdkVersion:"))
     with pytest.raises(ValueError):
         verify_manifest(manifest + "minSdkVersion:'23'\n")
-    for bad in (manifest + "application-debuggable", manifest.replace("versionCode='10'", "versionCode='5'")):
+    for bad in (manifest + "application-debuggable", manifest.replace("versionCode='11'", "versionCode='5'")):
         with pytest.raises(ValueError):
             verify_manifest(bad)
 
@@ -150,7 +150,7 @@ def test_signed_preview_rejects_source_changes_after_metadata_generation(tmp_pat
     certificate.write_bytes(b"fixture DER certificate")
     cert_digest = hashlib.sha256(certificate.read_bytes()).hexdigest()
     manifest = (
-        "package: name='io.github.maximorabyte.swucheckin' versionCode='10' versionName='1.1.4'\n"
+        "package: name='io.github.maximorabyte.swucheckin' versionCode='11' versionName='2.0.0'\n"
         "sdkVersion:'24'\ntargetSdkVersion:'36'\n"
     )
     native = bytearray(120)
@@ -162,9 +162,9 @@ def test_signed_preview_rejects_source_changes_after_metadata_generation(tmp_pat
         "source_commit": commit,
         "source_tree": tree,
         "source_dirty": False,
-        "project_version": "2.4.1",
-        "android_version": "1.1.4",
-        "android_version_code": 10,
+        "project_version": "3.0.0",
+        "android_version": "2.0.0",
+        "android_version_code": 11,
         "developer": "MatchAll",
         "preview": False,
         "cargo_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
@@ -232,7 +232,7 @@ def test_signed_preview_rejects_synthetic_test_symbols_in_native_library(tmp_pat
     certificate.write_bytes(b"fixture DER certificate")
     cert_digest = hashlib.sha256(certificate.read_bytes()).hexdigest()
     manifest = (
-        "package: name='io.github.maximorabyte.swucheckin' versionCode='10' versionName='1.1.4'\n"
+        "package: name='io.github.maximorabyte.swucheckin' versionCode='11' versionName='2.0.0'\n"
         "sdkVersion:'24'\ntargetSdkVersion:'36'\n"
     )
     native = bytearray(120)
@@ -245,9 +245,9 @@ def test_signed_preview_rejects_synthetic_test_symbols_in_native_library(tmp_pat
         "source_commit": commit,
         "source_tree": tree,
         "source_dirty": False,
-        "project_version": "2.4.1",
-        "android_version": "1.1.4",
-        "android_version_code": 10,
+        "project_version": "3.0.0",
+        "android_version": "2.0.0",
+        "android_version_code": 11,
         "developer": "MatchAll",
         "preview": False,
         "cargo_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),

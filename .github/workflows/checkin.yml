@@ -13,11 +13,25 @@ on:
     - cron: '10 13 * * *'
     - cron: '29 13 * * *'
     - cron: '45 13 * * *'
-  workflow_dispatch:  # 允许手动触发
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Rust CLI Release tag（默认使用 vars.SWU_RUST_CLI_TAG 或 v3.0.0）"
+        required: false
+        default: "v3.0.0"
+        type: string
+      variant:
+        description: "发行包类型"
+        required: false
+        default: "with-ocr"
+        type: choice
+        options:
+          - with-ocr
+          - no-ocr
 
 jobs:
   checkin:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       TZ: Asia/Shanghai
@@ -39,30 +53,60 @@ jobs:
           #   username_secret: SWU_USERNAME_3
           #   password_secret: SWU_PASSWORD_3
           #   token_secret: SWU_TOKEN_3
-    
+
     name: 签到 - ${{ matrix.account.name }}
-    
+
     steps:
-      - name: 检出代码
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      
-      - name: 安装 uv 与 Python
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
-        with:
-          version: "0.12.15"
-          enable-cache: true
-      
-      - name: 安装依赖
+      - name: 下载并校验 Rust CLI 发行包
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_RELEASE_REPO: ${{ vars.SWU_RUST_CLI_REPO || 'Maximora-byte/swu-checkin' }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          VAR_RELEASE_TAG: ${{ vars.SWU_RUST_CLI_TAG }}
+          CLI_VARIANT: ${{ inputs.variant || 'with-ocr' }}
         run: |
-          echo "========================================="
-          echo "开始安装依赖..."
-          echo "========================================="
-          uv python install 3.13
-          uv sync --locked --no-dev --python 3.13
-          echo ""
-          echo "✅ 依赖安装完成"
-          echo ""
-      
+          release_tag="${INPUT_RELEASE_TAG:-${VAR_RELEASE_TAG:-v3.0.0}}"
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|aarch64) ;;
+            *) echo "不支持的 Runner 架构: $arch" >&2; exit 1 ;;
+          esac
+
+          dist_dir="$RUNNER_TEMP/swu-cli-dist"
+          install_dir="$RUNNER_TEMP/swu-cli"
+          rm -rf -- "$dist_dir" "$install_dir"
+          mkdir -p "$dist_dir" "$install_dir"
+
+          gh release download "$release_tag" \
+            --repo "$GH_RELEASE_REPO" \
+            --pattern "swu-checkin-*-linux-${arch}-${CLI_VARIANT}.tar.gz" \
+            --pattern "SHA256SUMS.txt" \
+            --dir "$dist_dir"
+
+          cd "$dist_dir"
+          if [[ ! -f SHA256SUMS.txt ]]; then
+            echo "缺少 SHA256SUMS.txt 校验清单，拒绝解压。" >&2
+            exit 1
+          fi
+          mapfile -t tarballs < <(find . -maxdepth 1 -type f -name "swu-checkin-*-linux-${arch}-${CLI_VARIANT}.tar.gz" -printf '%f\n')
+          if [[ "${#tarballs[@]}" -ne 1 ]]; then
+            echo "期望恰好 1 个目标压缩包，实际发现 ${#tarballs[@]} 个。" >&2
+            exit 1
+          fi
+          tarball="${tarballs[0]}"
+
+          awk -v target="$tarball" '$2 == target && $1 ~ /^[0-9a-f]{64}$/ { print $1 "  " $2 }' SHA256SUMS.txt > tarball.sha256
+          if [[ "$(wc -l < tarball.sha256)" -ne 1 ]]; then
+            echo "SHA256SUMS.txt 中未唯一匹配 ${tarball}，拒绝解压。" >&2
+            exit 1
+          fi
+          sha256sum -c tarball.sha256
+
+          tar -xzf "$tarball" -C "$install_dir"
+          (cd "$install_dir" && sha256sum -c SHA256SUMS.txt)
+          chmod 0755 "$install_dir/bin/swu-checkin"
+          echo "SWU_CLI_BIN=$install_dir/bin/swu-checkin" >> "$GITHUB_ENV"
+
       - name: 执行签到
         id: checkin
         env:
@@ -74,7 +118,7 @@ jobs:
           SWUDK_RETRY_DELAY: "8"
         run: |
           echo "========================================="
-          echo "开始执行签到任务"
+          echo "开始执行签到任务 (Rust CLI)"
           echo "账号名称: ${{ matrix.account.name }}"
           echo "时间: $(date '+%Y-%m-%d %H:%M:%S')"
           if [ -z "$SWUDK_USERNAME" ]; then
@@ -82,7 +126,7 @@ jobs:
           fi
           echo "========================================="
           echo ""
-          
+
           if [ -z "$SWUDK_USERNAME" ] || { [ -z "$SWUDK_PASSWORD" ] && [ -z "$SWUDK_AUTH_TOKEN" ]; }; then
             echo "❌ 账号或认证凭据未配置，跳过签到"
             echo "请在 GitHub Secrets 中配置："
@@ -96,15 +140,14 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          
+
           # CLI 对签到异常状态返回 1；关闭 errexit，确保仍能验证结构化结果
           set +e
-          uv run --locked --no-dev swu-checkin --json > checkin_result.json
+          "$SWU_CLI_BIN" run --json > checkin_result.json
           exit_code=$?
           set -e
 
-          if ! uv run --locked --no-dev python -m swu_checkin.actions_result \
-            checkin_result.json "$GITHUB_OUTPUT"; then
+          if ! "$SWU_CLI_BIN" actions-result checkin_result.json "$GITHUB_OUTPUT"; then
             {
               echo "status_code=OUTPUT_ERROR"
               echo "status_msg=结构化签到结果无效"
@@ -141,7 +184,7 @@ jobs:
             echo "⚠️  多次重试后仍异常，准备发送通知邮件"
             exit 1
           fi
-          
+
           echo ""
           echo "✅ 签到正常完成"
         continue-on-error: true
@@ -325,7 +368,7 @@ jobs:
           echo "========================================="
           echo "状态码: ${{ steps.checkin.outputs.status_code }}"
           echo "状态信息: ${{ steps.checkin.outputs.status_msg }}"
-          
+
           if [ "$CHECKIN_OK" = "true" ] && [ "${{ steps.checkin.outputs.status_code }}" = "1" ]; then
             echo "✅ 签到成功"
           elif [ "$CHECKIN_OK" = "true" ] && [ "${{ steps.checkin.outputs.status_code }}" = "2" ]; then

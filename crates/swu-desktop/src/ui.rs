@@ -850,7 +850,10 @@ mod tests {
         window.show().unwrap();
         let snapshot = window.window().take_snapshot().unwrap();
         assert!(snapshot.width() > 0 && snapshot.height() > 0);
-        assert_eq!(window.get_window_title(), "SWU 查寝 2.4.1 · MatchAll");
+        assert_eq!(
+            window.get_window_title(),
+            format!("SWU 查寝 {} · MatchAll", env!("CARGO_PKG_VERSION"))
+        );
         assert!(!window.get_scheduling_enabled());
         assert!(window.get_explicit_credentials());
 

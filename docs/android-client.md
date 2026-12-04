@@ -1,14 +1,14 @@
-# Android 手动客户端（1.1.4）
+# Android 手动客户端（`2.0.0`）
 
-Android 客户端已经接入仓库原有认证与签到核心。打开应用不会联网，也不会自动读取账号或签到。需要网络时由你主动点击查询、诊断或确认提交。
+Android 客户端已从 **Chaquopy/CPython 全面迁移至 Rust UniFFI 原生桥接（`crates/swu-android-ffi`）**，接入共享的 Rust `swu-core` 认证与签到核心。打开应用不会联网，也不会自动读取账号或签到。需要网络时由你主动点击查询、诊断或确认提交。
 
 ## 安装与使用
 
-最低 Android 7.0 / API24，仅支持 arm64-v8a 和 x86_64 的 64 位设备。开发者为 **MatchAll**，当前版本 **1.1.4 / versionCode=10**，下载 `SWUCheckin-1.1.4-android.apk`，见 [v2.4.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。手机安装即可使用，无需 Python、SDK 或电脑；首次使用自己输入校园账号，出现验证码时自行填写。采用浅深色卡片界面与原创矢量图标，正式包名 io.github.maximorabyte.swucheckin、持久证书均保持连续。
+最低 Android 7.0 / API 24，仅支持 `arm64-v8a` 和 `x86_64` 的 64 位设备（双 ABI `libswu_android_ffi.so` 均按 16 KB ELF 页对齐构建）。开发者为 **MatchAll**，当前版本 **`2.0.0 / versionCode=11`**，正式 APK 为 `SWUCheckin-2.0.0-android.apk`，见 **[v3.0.0](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.0)**。正式包名 `io.github.maximorabyte.swucheckin`、持久证书与 `SecureAccountStore` 均保持连续，**可由旧版 `1.1.4` 同持久证书直接覆盖升级并保留既有加密保存账号**。
 
-云端 [Android 工作流](https://github.com/Maximora-byte/swu-checkin/actions/workflows/android-feasibility.yml)继续提供保留 14 天的 debug 验证 artifact。`app-debug.apk` 使用旧 `.feasibility` 包名与临时 debug 证书，版本带 `-debug`；测试 APK 只供开发验收，日常使用不用安装。持久签名候选来自 `android/app/build/outputs/apk/release/app-release.apk`，有独立的证书、来源与验收报告，不由 CI debug artifact 自动发布。核对具体包的 SHA256、内嵌来源、签名指纹与实际测试；不要混用不同运行的包。
+云端 [Android 工作流](https://github.com/Maximora-byte/swu-checkin/actions/workflows/android-feasibility.yml)继续提供保留 14 天的 debug 验证 artifact。`app-debug.apk` 使用 `.feasibility` 包名与临时 debug 证书，版本带 `-debug`；测试 APK 只供开发验收，日常使用不用安装。正式持久化签名发行包 `SWUCheckin-2.0.0-android.apk` 在受保护本机环境以 Rust release 剖面（禁用 `synthetic-test`）构筑并附带来源与验证报告，不由 CI debug artifact 自动冒充。
 
-APK 内保留项目许可、Chaquopy、CPython、原生库、Python/Maven 依赖与 vendor 原文及逐文件许可清单；版本更新必须复核。当前发行与校验见 [v2.4.1](releases/v2.4.1.md)，历史说明和验收文件保留原始来源。仓库不提交 APK、私钥或密码。
+APK 内保留项目许可、Rust crate 版权原文（无 Chaquopy/Python/OCR/ONNX）、NDK/LLVM 与 Maven 依赖及逐文件许可清单；当前发行与校验见 [v3.0.0](releases/v3.0.0.md)，历史说明和验收文件保留原始来源。仓库不提交 APK、私钥或密码。
 
 1. 安装后打开 **SWU 查寝**，输入校园账号和密码。
 2. 点击 **查询今日状态**。出现验证码时，输入图片中的英文字母和数字；当前验证码与同一登录会话绑定，两分钟未填写会取消。
@@ -35,7 +35,7 @@ APK 内保留项目许可、Chaquopy、CPython、原生库、Python/Maven 依赖
 
 构建命令与运行环境见 [Android 运行环境验收](android-feasibility.md)。release 使用正式包名 `io.github.maximorabyte.swucheckin`；debug 保留 `io.github.maximorabyte.swucheckin.feasibility`，两者可以共存。新正式包不是旧 debug 包的覆盖升级；账号密文与应用 ID/AAD、设备 Keystore 绑定，不自动复制或迁移。新包首次使用须重新输入账号，确认需要后再加密保存；旧包的账号可由用户在旧应用显式清除，验证器不会擅自删除。
 
-debug CI 每个设备在首次安装、同版本覆盖、清数据三种状态下各运行十项 instrumentation：Python 核心/存储/时区、公共 HTTPS、跨进程锁、诊断按钮与重建、加密/篡改/密钥丢失、验证码取消/超时/旧答复、完整人工操作流程，以及前台跨日、后台跨日恢复和设备时区不同的日期显示，共 30 项/行。日期测试注入合成时钟，不改设备时间。跨进程探针为 debug-only，不进入非调试 release 包。
+debug CI 每个设备在首次安装、同版本覆盖、清数据三种状态下各运行十项 instrumentation：Rust/UniFFI 核心/存储/时区、公共 HTTPS、跨进程锁、诊断按钮与重建、加密/篡改/密钥丢失、验证码取消/超时/旧答复、完整人工操作流程，以及前台跨日、后台跨日恢复和设备时区不同的日期显示，共 30 项/行。日期测试注入合成时钟，不改设备时间。跨进程探针与 `synthetic-test` 钩子仅进入 debug 变体，release 构建脚本会强制校验 ELF 符号表中绝不含测试符号。
 
 release 验收使用与应用相同持久证书的测试包，在一次性模拟器执行九项共享生产测试 × 三安装状态，另保存合成账号、覆盖安装后验证账号仍可解密，共 29 项/行。验证器拒绝已有正式包名或测试包的设备，测试不会处理用户现有账号。标准验收验证同版本、同证书重装和合成账号保持；0.1.2 另完成 0.1.1→0.1.2 的合成账号覆盖升级检查。不声称旧 debug 迁移、任意跨版本迁移或异机密钥恢复已完成。
 

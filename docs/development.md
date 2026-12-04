@@ -4,35 +4,35 @@
 
 ## 1. 版本与分发边界
 
-当前源码面向 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)，开发者为 MatchAll。Python/Windows 版本 2.4.1，Android 1.1.4 / code8；macOS 15 两架构继续为预览。见 [本次说明](releases/v2.4.1.md)。实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本 PR、tag 和草稿均不代表已经公开。
+当前源码面向 [`v3.0.0`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.0)，开发者为 **MatchAll**，所有默认分发与 CI/CD 流水线已全面切换为**原生 Rust 工作区**：Rust CLI / Windows Desktop / macOS Desktop / Python 兼容层统一为 **3.0.0**（`channel = "stable"`），Android 客户端为 **2.0.0 / versionCode=11**（UniFFI 原生绑定）。见 [v3.0.0 发布说明](releases/v3.0.0.md) 与 [Rust 迁移切换计划](releases/rust-cutover-plan.md)。实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本 PR、tag 和草稿均不代表已经公开。
 
-- pyproject.toml、包内 __version__ 与 uv.lock 的项目版本同步为 2.4.1；Android 独立版本为 1.1.4 / code8。
-- Windows 安装器 Publisher、冻结 EXE 公司信息和桌面窗口，Android 使用说明/清单和包内来源，以及 macOS 应用信息均显示 MatchAll。
-- 原始 LICENSE、第三方许可、仓库地址、应用 ID 和持久签名不因开发者显示名变更而重写。
-- Windows 仍未获得 Authenticode 签名，macOS 未公证且保留 preview；支持边界按平台指南说明。
+- `Cargo.toml`、`Cargo.lock`、`pyproject.toml`、`src/swu_checkin/__init__.py` 与 `uv.lock` 的项目版本同步为 **3.0.0**；Android 独立版本为 **2.0.0 / versionCode=11**。
+- Windows 安装器 Publisher、EXE 公司信息与 Slint 窗口，Android 使用说明/清单，以及 macOS 应用信息均显示 **MatchAll**。
+- 原始 LICENSE、第三方许可（含 Slint `LicenseRef-Slint-Royalty-free-2.0`、`ddddocr 1.6.1` MIT、ONNX Runtime `1.23.2`）、仓库地址、应用 ID 和 Android 持久签名不因架构切换而重写。
+- Windows 仍未获得 Authenticode 签名，macOS 15 仍为 ad-hoc 签名且未公证（继续标为 preview）；支持边界按平台指南说明。
 
-GitHub Release 资产、临时 Actions artifact 和源码 checkout 是不同交付物。不要用历史资产或旧 commit 的绿色结果证明当前源码可交付；后续版本必须选择新的 tag，协调版本、对应构建和发布门槛。Windows、macOS、Android 的具体边界分别见[桌面版指南](windows-desktop.md)、[macOS 指南](macos-desktop.md)和 [Android 指南](android-client.md)。
+GitHub Release 资产、临时 Actions artifact 和源码 checkout 是不同交付物。不要用历史资产或旧 commit 的绿色结果证明当前源码可交付；后续版本必须选择新的 tag，协调版本、对应构建和发布门槛。Windows、macOS、Android 与 Linux/Agent 部署边界分别见 [桌面版指南](windows-desktop.md)、[macOS 指南](macos-desktop.md)、[Android 指南](android-client.md) 与 [AI Agent 部署指南](agent-deployment.md)。
 
 ## 2. 代码结构
 
 | 目录/模块 | 主要职责 |
 | --- | --- |
-| [`src/swu_checkin/cli.py`](../src/swu_checkin/cli.py) | 参数、交互、JSON stdout、退出码与本地状态展示 |
-| [`service.py`](../src/swu_checkin/service.py) | probe/正式流程编排、有限重试、缓存会话恢复、提交后的服务端确认 |
-| [`auth.py`](../src/swu_checkin/auth.py)、[`oauth_flow.py`](../src/swu_checkin/oauth_flow.py) | 认证与可信 OAuth/CAS 跳转验证 |
-| [`client.py`](../src/swu_checkin/client.py)、[`api_models.py`](../src/swu_checkin/api_models.py) | HTTP 接口与学校响应结构校验 |
-| [`models.py`](../src/swu_checkin/models.py)、[`status.py`](../src/swu_checkin/status.py) | schema v1 JSON、固定状态名称/消息与模式对应关系 |
-| [`formal_execution.py`](../src/swu_checkin/formal_execution.py)、[`runtime_lock.py`](../src/swu_checkin/runtime_lock.py) | CLI 与桌面正式签到共享的跨进程锁边界 |
-| [`token_store.py`](../src/swu_checkin/token_store.py)、[`storage.py`](../src/swu_checkin/storage.py) | 受限认证缓存与非敏感运行状态，二者不能混为一谈 |
-| [`desktop.py`](../src/swu_checkin/desktop.py)、[`desktop_operations.py`](../src/swu_checkin/desktop_operations.py)、[`desktop_errors.py`](../src/swu_checkin/desktop_errors.py) | 中文 GUI、共享只读/正式运行入口与固定安全错误文案 |
-| [`desktop_backend.py`](../src/swu_checkin/desktop_backend.py)、[`macos_backend.py`](../src/swu_checkin/macos_backend.py) | Windows DPAPI/计划任务与 macOS 显式 Keychain 操作 |
-| [`actions_result.py`](../src/swu_checkin/actions_result.py)、[`notify.py`](../src/swu_checkin/notify.py) | Actions JSON 适配、可选 OpenClaw Telegram 日汇总 |
-| [`deploy/`](../deploy/) | Linux units、凭据录入器、Unix 权限验证 |
-| [`scripts/windows/`](../scripts/windows/)、[`packaging/windows/`](../packaging/windows/) | 旧式 Python 部署脚本、桌面冻结构建与 Inno Setup 安装包 |
-| [`scripts/macos/`](../scripts/macos/)、[`packaging/macos/`](../packaging/macos/) | 原生 `.app` 预览构建、架构与离线 GUI/OCR 检查 |
-| [`android/`](../android/)、[`scripts/android/`](../scripts/android/) | Compose 手动客户端、Keystore、图片验证码桥接与精确 APK 设备验证 |
-| [`scripts/release/`](../scripts/release/)、[`tests/`](../tests/) | 归档/版本校验、同源原生资产暂存、单元/集成与安全回归测试 |
-| [`packaging/license_inventory.py`](../packaging/license_inventory.py) | 桌面 Python/Tcl/Tk 与依赖/包内版权原文的逐文件许可清单 |
+| [`Cargo.toml`](../Cargo.toml)、[`deny.toml`](../deny.toml) | Rust 2024 工作区总控（`version = "3.0.0"`、`MSRV 1.89`）与许可证/依赖安全审计 |
+| [`crates/swu-core`](../crates/swu-core/) | Rust 纯业务核心：状态机、schema v1、`scraper` CAS/OAuth 解析、UTF-16 魔改 DES、坐标日志、有限提交回查 |
+| [`crates/swu-platform`](../crates/swu-platform/) | 跨平台系统适配：`flock`/`LockFileEx` 运行锁、Windows DPAPI、macOS Keychain、Linux 权限与状态持久化 |
+| [`crates/swu-ocr`](../crates/swu-ocr/) | 本地 OCR：`ort` 动态加载、`common_old.onnx` + `charset.json` 完整性校验（与 `ddddocr 1.6.1` 同源） |
+| [`crates/swu-notify`](../crates/swu-notify/) | 独立通知引擎：Bot API Telegram 与 SMTP 发送、原子防重文件标记、只读状态读取 |
+| [`crates/swu-cli`](../crates/swu-cli/) | 原生 CLI：`setup` / `doctor` / `probe` / `run` / `status` / `notify` / `admin set-credentials`（含 `no-ocr` 变体） |
+| [`crates/swu-desktop`](../crates/swu-desktop/) | Windows & macOS 桌面应用：Slint `1.16.1` UI、后台状态控制器、`AboutSlint` 署名弹窗 |
+| [`crates/swu-android-ffi`](../crates/swu-android-ffi/) | Android UniFFI 原生绑定：双 ABI `libswu_android_ffi.so`（16 KB 页对齐），取代 Chaquopy/CPython |
+| [`src/swu_checkin/`](../src/swu_checkin/) | Python 兼容与行为契约参考实现（`cli.py` / `service.py` / `auth.py` / `desktop.py` 等），用于回归对比与回滚基准 |
+| [`deploy/`](../deploy/) | Linux systemd units、Rust/Python 部署切换器、凭据录入与 Unix 权限校验 |
+| [`scripts/rust/`](../scripts/rust/)、[`packaging/rust/`](../packaging/rust/) | ONNX Runtime / ddddocr SHA-256 锁定清单、Linux/Cross 构建与 GLIBC/许可核对 |
+| [`scripts/windows/`](../scripts/windows/)、[`packaging/windows/`](../packaging/windows/) | `build-rust.ps1`、Inno Setup `swu-checkin-rust.iss`、安装与原地升级验证 |
+| [`scripts/macos/`](../scripts/macos/)、[`packaging/macos/`](../packaging/macos/) | `build-rust.sh` 原生 `.app` + CLI 打包与 Keychain/OCR 检查 |
+| [`android/`](../android/)、[`scripts/android/`](../scripts/android/) | Compose 客户端、UniFFI Kotlin 绑定、`build-rust-jni.ps1`、`build-signed-preview.ps1` 与精确 APK 验证 |
+| [`scripts/contract/`](../scripts/contract/)、[`scripts/ci/`](../scripts/ci/) | Python vs Rust CLI 零差异契约测试 (`diff_cli.py`)、Slint/OCR 边界检查 (`check_*_boundary.py`) |
+| [`scripts/release/`](../scripts/release/)、[`tests/`](../tests/) | `stage_rust_assets.py`（29/34 包暂存）、版本校验与多语言单元测试套件 |
 
 业务修改优先落在共享服务与模型层，不应在 GUI、Actions 或计划任务中复制一套弱化校验的签到实现。正式提交使用学校返回的宿舍信息；程序不测量真实 GPS，不证明本人在寝。不得新增位置伪造、反检测、认证绕过或敏感日志，安全约束见 [安全模型](security.md)。
 
@@ -51,25 +51,37 @@ Android 手动客户端已经通过这一接口接入共享认证流程，不打
 
 ## 3. 本地开发与离线业务检查
 
-从仓库根目录运行。CI 使用 uv **0.12.15** 和 Python **3.13**；桌面构建脚本会强制检查 uv 版本。安装 Python/依赖可能联网，但下面的测试不应登录学校账号或提交签到。
+从仓库根目录运行。CI 使用 Rust **1.89+**（MSRV 严格固定为 `1.89.0`）、uv **0.12.15** 和 Python **3.13**。安装工具链/依赖可能联网，但所有离线检查均禁止登录学校账号或提交真实签到：
 
 ```bash
+# 1. Rust Workspace 检查与契约门禁
+cargo fmt --all -- --check
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+cargo test --locked --offline --workspace
+cargo deny --frozen check
+cargo +1.89.0 check --locked --offline --workspace
+
+# 2. Python 契约、边界与文档回归测试
 uv python install 3.13
 uv sync --locked --all-groups --python 3.13
 uv run --locked pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy src/swu_checkin
+uv run --locked python scripts/ci/check_slint_boundary.py
+uv run --locked python scripts/ci/check_ocr_boundary.py
+uv run --locked python scripts/contract/diff_cli.py
 uv lock --check
 ```
 
-`--locked` 在项目与锁文件不一致时失败，不会替你更新依赖。变更依赖应作为单独、可审查的修改同时更新 `pyproject.toml` 和 `uv.lock`。不要为了通过文档或功能 PR 顺便升级生产依赖。
+`--locked` 在项目与锁文件不一致时失败。变更依赖应作为单独、可审查的修改同时更新 `Cargo.toml`/`Cargo.lock`（及 `deny.toml` 审查）或 `pyproject.toml`/`uv.lock`。
 
 无网络业务 smoke 入口：
 
 ```bash
+cargo run --locked -p swu-cli -- --help
+cargo run --locked -p swu-cli -- status --help
 uv run --locked swu-checkin --help
-uv run --locked swu-checkin status --help
 ```
 
 `setup`、`doctor`、`probe` 是不提交签到的在线诊断，不属于离线测试；`run`、无子命令兼容入口和 `--scheduled` 可能正式提交，不应用作构建 smoke。JSON 适配器、服务与 GUI 状态机测试应使用合成数据或模拟依赖。
@@ -119,65 +131,37 @@ uv export --locked --no-dev --no-emit-project --format requirements-txt \
 | --- | --- |
 | `changes` | 验证事件、ImgBot 身份与实际 Git 文件差异，输出 `preview_only` |
 | `preview-quality`（仅图片路径） | 预览验证器的接受/拒绝用例，以及实际像素和颜色配置无损检查 |
-| `linux-quality`（Ubuntu 24.04） | 全部 pytest（复用同一轮测试生成 coverage）、一次 Codecov OIDC 上传、Ruff lint/format、mypy、PowerShell 基础检查、actionlint、systemd unit 校验、真实 Unix DAC 检查与锁定生产依赖审计 |
-| `windows-quality`（windows-latest） | PowerShell 5.1/7 集成检查；locked 非 editable 安装后临时隐藏源码，验证安装后的 CLI 可用；Windows 跨进程锁、Python ctypes DPAPI smoke 与显式 Git for Windows Bash 的 Actions 分支回归 |
-| `package-quality`（Ubuntu 24.04） | 构建 wheel/sdist、检查归档内容，并分别在干净环境安装和验证版本/CLI |
-| `quality` | `always()` 汇总；要求 `changes` 成功。图片路径要求 `preview-quality` 成功且三组常规 job 均跳过；常规路径要求 Linux、Windows、package 全部成功 |
+| `linux-quality`（Ubuntu 24.04） | 全部 pytest（生成 coverage + Codecov OIDC 上传）、Ruff lint/format、mypy、PowerShell 基础检查、actionlint、systemd unit 校验、真实 Unix DAC 检查与锁定生产依赖审计 |
+| `rust-quality`（Ubuntu 24.04 + Windows） | Rust fmt、clippy `-D warnings`、workspace 全部 unit/parity 测试、`diff_cli.py`（Python vs Rust CLI 契约一致性）、Slint/OCR 边界检查、cargo-deny 许可/安全审计与 MSRV `1.89.0` 编译验证 |
+| `windows-quality`（windows-latest） | PowerShell 5.1/7 集成检查；locked 非 editable CLI 安装验证；Windows 跨进程锁、ctypes DPAPI smoke 与 Git for Windows Bash 的 Actions 分支回归 |
+| `package-quality`（Ubuntu 24.04） | 构建 Python 兼容 wheel/sdist、检查归档内容，并在干净环境安装验证版本/CLI |
+| `quality` | `always()` 汇总；要求 `changes` 成功，图片路径要求 `preview-quality` 成功，常规路径要求 `linux-quality`、`rust-quality`、`windows-quality`、`package-quality` 全部成功 |
 
-`quality` **不包含** Windows desktop、macOS desktop preview 或 Android feasibility 的构建/设备 job。普通 Markdown PR 运行常规三组检查；是否触发原生平台验证由 `release.yml` 的路径规则统一决定。三份原生工作流仅支持手动和可复用调用，不再各自重复触发 PR。具体是否要求某个 check 由仓库分支规则决定，不要仅凭工作流名称推断分支保护配置。
+`quality` **不包含** 各平台原生桌面、Android 或 Release 打包资产的完整构建 job。是否触发原生平台预检由 `release.yml` 与 `release-rust-preflight.yml` 的路径规则统一调度。
 
-## 5. Python 打包与 Release
+## 5. Rust 与多平台协同 Release（`v3.0.0`）
 
-本地打包验证只生成与检查文件，不发布：
+自 `v3.0.0` 起，[`release.yml`](../.github/workflows/release.yml) 默认使用**全原生 Rust 流水线**（Python wheel/sdist 的 `uv build` 与 `verify_artifacts.py` 仍在 `ci.yml` 的 `package-quality` 中持续回归以保兼容，但不再作为主 Release 下载推荐包）：
 
-```bash
-uv build
-project_version="$(uv run --locked python scripts/release/verify_release_tag.py)"
-uv run --locked python scripts/release/verify_artifacts.py \
-  --expected-version "$project_version"
-```
+1. **Preflight（`rust-release-preflight`）**：在 PR、手动 `workflow_dispatch` 与 `v*` tag push 触发；核验版本号、工作区与 `docs/releases/v<version>.md`，tag 发布时强制要求 `tag` 已合入 `origin/main` 线性历史。
+2. **并行原生构建**：在同一精确 `github.sha` 下通过 `workflow_call(ref)` 协同调度：
+   - [`rust-cli.yml`](../.github/workflows/rust-cli.yml)：Linux `x86_64` & `aarch64` 的 `with-ocr` / `no-ocr` tarball（`GLIBC_<=2.28` 验证 + CLI/notify 契约测试）
+   - [`windows-desktop-rust.yml`](../.github/workflows/windows-desktop-rust.yml)：Windows x64 安装包、Portable ZIP、`--self-test`、受限安装/卸载及从 `v2.4.1` 原地升级回归
+   - [`macos-desktop-rust.yml`](../.github/workflows/macos-desktop-rust.yml)：macOS 15 `arm64` & `x86_64` 原生 `.app` + CLI 打包及 Keychain/OCR 离线检查
+   - [`android-feasibility.yml`](../.github/workflows/android-feasibility.yml)：Android UniFFI 双 ABI 16 KB 对齐编译与 API 24/35(4K/16K) 模拟器验收（产出测试用 `.feasibility` debug 包，不对外发布）
+3. **统一暂存（`stage-assets`）**：运行 [`stage_rust_assets.py`](../scripts/release/stage_rust_assets.py)（含 `--notes docs/releases/v<version>.md`），校验全部分发包的内部版本、来源 commit、ORT/OCR 清单、Slint 与第三方许可原文哈希、`GLIBC` 门禁，拒绝 `dirty` 源码后，将 **29 个文件**（10 个平台归档 + 相应元信息/许可清单 + `ASSET-MANIFEST.json` + `RELEASE-NOTES.md` + 统一 `SHA256SUMS.txt`）上传为 `release-staged-<SHA>`。
+4. **草稿创建与持久 Android 签名并入（`release-publish`）**：
+   - tag 触发时自动下载暂存包、复核 SHA256 与清单数量后创建 GitHub **Draft Release**（`prerelease` 除外）。
+   - 维护者在干净的对应 tag commit（`main` HEAD）本地运行 `scripts/android/build-signed-preview.ps1`，以受限离机持久 RSA-4096 PKCS12 证书签出 `SWUCheckin-<android_version>-android.apk` 并通过 `verify_signed_apk.py`。
+   - 将持久签名 APK、公开证书、验证报告、构建元数据与许可清单共 5 个 Android 文件追加到 Draft Release，并更新同步排序后的 `SHA256SUMS.txt`（共 **34 个资产**），全部核对无误后取消 Draft 并设为 **Latest Release**。
 
-确保 `dist/` 顶层没有旧版本的 wheel/sdist；校验器要求恰好各一个，也可用 `--dist` 指定产物目录。不要盲目清空包含需要保留文件的目录。
+## 6. Windows Rust Desktop 构建与验收
 
-[`verify_artifacts.py`](../scripts/release/verify_artifacts.py) 拒绝危险归档路径和已列出的私密文件/目录，分别安装 wheel 与 sdist，执行 `--help`、`status --help` 并核对项目/分发包版本。干净安装通过 `uv pip install` 解析分发包依赖，可能联网；这项检查证明包可安装，不等同于部署时按 `uv.lock` 安装，也不是完整敏感内容扫描。
+[`windows-desktop-rust.yml`](../.github/workflows/windows-desktop-rust.yml) 构建在 `windows-2022`（`x86_64-pc-windows-msvc`）上执行：
 
-归档路径现在独立解析 POSIX/Windows 语义，拒绝绝对路径、盘符/UNC、反斜杠、ADS、控制字符、遍历、Windows 尾随点/空格别名及重复路径；wheel 符号链接和 sdist 链接/特殊文件也会失败。Windows 本机 `/absolute/path` 既有缺陷已经修复；v2.1.0 准备阶段的定向回归曾有 70 项通过；该阶段 [CI 37031346637](https://github.com/Maximora-byte/swu-checkin/actions/runs/37031346637) 为 1218 passed / 1 skipped。之前 31 passed / 1 failed 保留为历史记录，不能将新结果倒写成旧包已经通过。
-
-[`release.yml`](../.github/workflows/release.yml) 支持路径过滤 PR、手动 `workflow_dispatch` 和 `v*` tag push。PR/手动运行只生成可审核材料，tag 才可能发布：
-
-1. `release-build-verify` 使用只读仓库权限，检出精确 `github.sha`（PR 为临时 merge-test commit）；校验三段数字版本和 `docs/releases/v<version>.md`。tag 运行另须验证版本精确匹配、tag commit 已在 `origin/main`
-2. 安装 locked 开发环境，运行完整 pytest、Ruff、mypy、锁文件检查与生产依赖审计，再分别安装 wheel/sdist 验证；记录 `SOURCE-INFO.json`
-3. 同一精确 SHA 通过 `workflow_call(ref)` 调用 Windows、macOS 两架构和 Android 三组模拟器验证；不注入学校账号或发行签名秘密
-4. `release-stage-assets` 等待上述全部成功，核对 wheel/sdist 实际元数据、原生包内外版本/来源、producer SHA、项目许可 与逐项许可哈希；拒绝脏来源、旧包重命名、不完整许可和错误预览签名声明
-5. 生成保留 14 天的 `release-staged-<SHA>`：六个用户包、各平台来源/许可清单、`ASSET-MANIFEST.json`、LICENSE、固定发行说明和整体 `SHA256SUMS.txt`
-6. 仅 tag push 的 `release-publish` 取得 `contents: write`；它不 checkout 或执行项目代码，仅下载同一次 run 的暂存集，复核最终哈希/数量。prerelease 创建非 latest 预发布；stable 创建非 latest 草稿，待维护者加入持久签名 Android 包和报告、复核后公开。已有同名 Release 拒绝覆盖；不上传 PyPI
-
-自动暂存的六个用户包是 Python wheel/sdist、Windows x64 Setup/Portable、macOS 15 arm64/x86_64 preview ZIP；Actions 外层 artifact ZIP 不作为用户安装包。Android CI 使用临时 debug 证书，只证明对应包的运行，不公开为 Release APK。本机持久签名 APK、公开证书、来源与许可/验收报告单独准备；公开前仍需完成该资产的审核和签名保管。历史 v2.1.0 [预检 37031347112](https://github.com/Maximora-byte/swu-checkin/actions/runs/37031347112) 已完成全部平台构建、三组 debug 运行验证和 17 文件暂存；六个实际用户包也已独立下载复核。当时的持久签名候选 APK 另通过 60 项生产模拟器验收。该历史包的来源、哈希、失败和边界见 [v2.1.0 发布准备](releases/release-readiness.md)及 [验收清单](releases/v2.1.0-acceptance.json)；这些通过数不能用于证明当前 v2.4.1 发行包。
-
-本轮使用数字 2.4.1 配合配置 channel="stable"；Android 使用 versionName=1.1.4 / versionCode=10。stable tag 自动建立草稿，待同源持久签名 Android APK 和逐项验收加入并核对后公开、设为 latest；prerelease 仍明确非 latest。Android CI debug 不作为公开 APK。历史 tag/资产不移动，最终包须按所选 main/tag commit 构建，不能仅凭源码树相同改写来源。
-
-Android 已新增项目、Chaquopy、Python 和依赖的版权原文与许可清单，APK 检查器要求内嵌原文/hash 完整；桌面构建同样收集实际 CPython、Tcl/Tk、依赖和包内 vendor 的材料。每次最终包仍须执行实际检查，源码有原文不能代替包内完整性验证。旧 debug APK 的许可缺失仍按历史记录保留，不能因源码补齐后把旧包直接公开。
-
-Release 自身不会重跑普通 CI 的所有平台/systemd/DAC/漏洞审计 job。发布前仍需确认目标 commit 的普通 CI 与适用平台验证；tag 匹配和祖先检查不能替代这些证据。版本变更需保持 `pyproject.toml`、`src/swu_checkin/__init__.py` 与锁文件一致；不要移动已发布 tag 或用同名版本重新包装不同内容。
-
-## 6. Windows desktop 构建与验收
-
-[`windows-desktop.yml`](../.github/workflows/windows-desktop.yml) 保留两个入口：
-
-- `workflow_dispatch` 手动选择 revision，默认检出该次 `github.sha`
-- `workflow_call(ref)` 由 Release 预检传入精确 SHA，artifact 名与实际 HEAD 对齐
-
-PR 统一由 `release.yml` 的路径规则触发全部原生预检，不在三个原生工作流中重复声明 `pull_request`。当前预检覆盖源码、测试、packaging、平台/发行脚本、Android、`docs/releases/**`、`docs/macos-desktop.md`、版本/锁文件、LICENSE 和相关原生/Release workflow，并排除五个白名单预览 PNG。普通 README、部署指南等 Markdown 修改不会单独触发这组预检；发行说明或 macOS 指南修改会。精确规则以 [release.yml](../.github/workflows/release.yml) 为准。
-
-普通 `main` push 不会直接构建原生包，也不会自动发布桌面 Release；发行只由满足门禁的 tag push 进入发布流程。
-
-构建运行在 `windows-2022`，使用官方 Python 3.13.15 x64（含 Tcl/Tk）、uv 0.12.15、校验固定 SHA256 的 Inno Setup 6.7.3。`build.ps1` 建立独立构建环境，安装 locked 生产依赖与精确版本的构建工具，执行只读原生任务查询、冻结 EXE 离线自测，输出 onedir 应用、当前用户安装包、包含相同 onedir 的 Portable ZIP、来源元数据和 SHA256 清单。Portable ZIP 自带说明、许可和 payload 校验清单，需独立验证解压后的应用。
-
-随后 `verify-install.ps1` 仅在一次性 GitHub-hosted Windows runner 运行，先注册/查询/删除一个无害的合成计划任务，再验证隔离安装、无参数 GUI 启动/关闭/重开、离线自测及卸载清理。Portable smoke 另外验证解压到带空格/非 ASCII 路径、启动器等待退出码、原生任务查询和离线依赖。不会输入学校账号、注册实际签到任务或执行真实签到。构建/安装验证是主机集成测试，会安装程序和写临时文件，不能在生产用户电脑上当普通单元测试运行。
-
-成功后分别上传 `swu-checkin-windows-x64-<commit SHA>` 与 `swu-checkin-windows-portable-x64-<commit SHA>` 两个 Actions artifact，保留 **14 天**；前者为安装包/onedir/证据，后者为可独立下载的 Portable ZIP 与校验值。其中安装包和 EXE 未签名，哈希与来源信息用于核对构建，不是数字签名或可信发布证明。artifact 不存在或已过期时，选择已审阅 revision 重建，不要假设 Releases 有相同安装包。
-
-完整产物说明、构建命令与尚未完成的标准用户验收见 [桌面版指南](windows-desktop.md)。不要为运行未签名构建而关闭系统防护或绕过安全警告，也不要把学校真实签到作为发布验收步骤。
+- 使用 [`scripts/windows/build-rust.ps1`](../scripts/windows/build-rust.ps1) 编译 Slint `1.16.1` + Rust 核心，结合固定 SHA-256 的 `onnxruntime.dll`（`1.23.2`）与 `common_old.onnx` / `charset.json`（`ddddocr 1.6.1`）及 Inno Setup `6.7.3`（`swu-checkin-rust.iss`）生成 Setup 与 Portable ZIP（约 20 MiB）。
+- `verify-install.ps1` 与 `verify-rust-upgrade.ps1` 验证 `--self-test`、无害 `SWUCheckin-CI-*` COM 任务、受限权限安装/Slint 启动/关闭/卸载、`--scheduled` 无控制台黑框及从 Python `v2.4.1` 升级时对 `%LOCALAPPDATA%\SWUCheckin` 凭据目录的完整保留。
+- 仍无 Authenticode 签名（`"signature": "unsigned"`），严禁提示用户禁用 SmartScreen；完整验收要求见 [桌面版指南](windows-desktop.md)。
 
 ## 7. 修改与验证记录
 
@@ -185,20 +169,14 @@ PR 描述应区分“已通过”“平台跳过”“因环境无法运行”�
 
 文档改动至少检查仓库内相对链接、命令与当前参数、稳定 tag/`main` 的差异、只读/正式模式说明以及敏感示例。跨平台安装、任务注册、卸载、权限或发布流程改动应执行对应平台验证，并保留安全失败路径测试；不要只测成功路径。
 
-## 8. Android 手动客户端验证
+## 8. Android 手动客户端验证（UniFFI）
 
-Android 已有[手动客户端](android-client.md)，使用 Compose、Chaquopy 17/Python 3.13，共享原始 OAuth/CAS、身份与任务校验和提交回查。单账号、人工验证码、显式 Keystore 保存、查询/只读诊断和确认后的单次签到均有 UI；不提供 OCR、GPS 或后台自动签到。历史[可行性验证](android-feasibility.md)只描述环境诊断基线，不代表当前客户端。
+自 **2.0.0 / versionCode=11**（随 `v3.0.0` 发布）起，Android 客户端（包名保持 `io.github.maximorabyte.swucheckin`）由原 Chaquopy + Python 3.13 全面切换至 **Rust `crates/swu-android-ffi` + UniFFI 原生绑定**：
 
-[`android-feasibility.yml`](../.github/workflows/android-feasibility.yml) 名称保留历史命名，实际构建当前客户端 debug APK、测试包和 lint，以同一组包在 API 24/4 KB、API 35/4 KB、API 35/16 KB 模拟器执行每行十项 × 三安装状态。支持手动运行和发布预检的 `workflow_call(ref)`；PR 的路径过滤与调用统一由 `release.yml` 负责。artifact 保留 14 天，不会自动公开 APK。
+- 保留既有 Jetpack Compose 单账号界面、人工图形验证码、`SecureAccountStore`（AndroidKeyStore AES-256-GCM）、查询/只读诊断和确认后的单次签到，**不提供 OCR、GPS 采集或后台自动签到**。
+- 双 ABI（`arm64-v8a` / `x86_64`）编译均强制携带 `-Wl,-z,max-page-size=16384`，确保 16 KB 页大小设备兼容，并彻底移除 CPython/Chaquopy。
+- [`android-feasibility.yml`](../.github/workflows/android-feasibility.yml) 在 API 24 (4 KB)、API 35 (4 KB) 与 API 35 (16 KB) 模拟器执行 debug `.feasibility` 构建与仪器测试；正式发布包由维护者本机 [`scripts/android/build-signed-preview.ps1`](../scripts/android/build-signed-preview.ps1) 生成并通过 `verify_signed_apk.py` 校验包名、`versionName=2.0.0`、`versionCode=11`、非 debuggable、持久证书指纹（`77ad72b4...`）、全部第三方许可与 16 KB ELF/ZIP 对齐。详情见 [Android 指南](android-client.md)。
 
-持久签名候选用 `scripts/android/build-signed-preview.ps1 -IncludeTests` 构建 release APK 与相同证书的 release 测试包。`verify_signed_apk.py` 核对正式包名、版本、非 debuggable、证书、版权材料以及所有 ELF/ZIP 的 16 KB 对齐。`verify_release_device.py` 仅接受一次性模拟器和未安装正式包名的环境；每行九项生产包测试 × 首装/覆盖/清数据，加合成账号保存/覆盖后读取两项共 29，验证同版本持久证书重装。跨进程第二进程测试仅在 debug 变体，不向生产包引入测试服务。命令、密钥保管与迁移限制见 [Android 指南](android-client.md)。
+## 9. macOS Rust 桌面预览验证
 
-设备验收必须记录真实 API、ABI、`getpagesize()`、源码 commit 与 APK SHA256，并逐一验证规定的 instrumentation 测试身份；首次安装、替换安装和清除本应用数据后的冷启动都需完成。测试会操作/安装/卸载本应用，仅可在授权的测试设备上运行；发现已有加密账号或无法可靠判断时，验证器拒绝破坏式安装流程。业务链测试使用合成账号和传输数据，公网站点 HTTPS 验证不访问学校，不应把这类通过结果写成真实 SWU 登录成功。
-
-历史 0.1.0 debug、0.1.1/0.1.2 生产候选保留各自的包哈希、通过数与失败记录，不用于证明新的 1.1.4 APK。最终版本按自己的来源和字节记录验收；用户真实只读查询反馈另行注明，实际签到、16 KB 真机、旧 debug 账号自动迁移和另一个物理电脑恢复仍未验证。
-
-## 9. macOS 桌面预览验证
-
-[macOS 指南](macos-desktop.md) 说明原生 arm64/x86_64 CI、Keychain 合成测试、冻结 GUI/OCR smoke 和未公证交付限制。共享 `desktop_operations.py` 负责正式/只读服务调用与运行锁；`desktop_backend.py` 保留 Windows DPAPI/Task Scheduler，`macos_backend.py` 提供内存 token 与显式 Keychain 操作。macOS 不注册后台任务，`--scheduled` 明确拒绝执行；无参数启动 GUI 不读取钥匙串或访问学校。
-
-[`macos-desktop.yml`](../.github/workflows/macos-desktop.yml) 分别在 `macos-15` arm64 和 `macos-15-intel` x86_64 上构建，并检查全部 pytest、生产依赖审计、合成 Keychain 写/读/删、冻结 GUI/OCR 与来源元数据。支持手动运行与精确 SHA 的 `workflow_call(ref)`；PR 由 `release.yml` 路径规则统一调用，不是普通 `quality` 的一部分。新增实际 CPython/Tcl/Tk 与 vendor 许可原文/hash，ZIP 文件名带项目版本；版权与来源资源在签名前冻结，签名后不修改 `.app`。两个架构须分别成功，artifact 保留 14 天，经发布预检审核后才可进入六包暂存集。ad-hoc 签名不等于 Developer ID 或 Apple 公证，CI smoke 不等于干净标准用户 Mac 的 Gatekeeper 验收。
+[macOS 指南](macos-desktop.md) 说明原生 arm64/x86_64 Slint `1.16.1` CI、Keychain 合成测试、`--self-test` / OCR 检查与未公证预览限制。[`macos-desktop-rust.yml`](../.github/workflows/macos-desktop-rust.yml) 分别在 `macos-15` (`arm64`) 与 `macos-15-intel` (`x86_64`) 运行 `scripts/macos/build-rust.sh`，产出带独立 `SHA256SUMS.txt` 与许可清单的 `SWUCheckin-3.0.0-macos15-<arch>-preview.zip` 及同架构独立 Rust CLI，保留 ad-hoc 签名并注明 `"notarized": false`。

@@ -866,3 +866,22 @@ def test_release_rust_preflight_workflow_security_and_pinning_policy():
     assert "--output rust-staged" in workflow
     assert "sha256sum -c SHA256SUMS.txt" in workflow
     assert "rust-release-staged-${{ github.sha }}" in workflow
+
+
+def test_stages_release_notes_and_covers_in_checksums(stager, rust_inputs: dict, tmp_path: Path):
+    notes = tmp_path / "v3.0.0.md"
+    notes_text = "# v3.0.0 · MatchAll\n\nOfficial Rust release notes.\n"
+    notes.write_text(notes_text, encoding="utf-8", newline="\n")
+
+    output = tmp_path / "staged-with-notes"
+    rust_inputs["output"] = output
+    rust_inputs["notes"] = notes
+    stager.stage_rust_assets(**rust_inputs)
+
+    staged_notes = output / "RELEASE-NOTES.md"
+    assert staged_notes.is_file()
+    assert staged_notes.read_text(encoding="utf-8") == notes_text
+    sums = (output / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    expected_digest = _sha256_bytes(notes_text.encode("utf-8"))
+    assert f"{expected_digest}  RELEASE-NOTES.md" in sums
+    assert len(list(output.iterdir())) == 29

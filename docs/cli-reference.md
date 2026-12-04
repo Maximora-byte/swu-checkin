@@ -1,6 +1,6 @@
 # CLI 与状态码参考
 
-本文描述 MatchAll 维护的 **2.4.1** Python CLI、结果与安全边界，CLI 状态码与 JSON schema v1 沿用。下载和版本范围见 [v2.4.1](releases/v2.4.1.md)。图形应用另见 [Windows 桌面](windows-desktop.md)、[macOS 预览](macos-desktop.md)和 [Android](android-client.md)，它们不提供同一套 CLI 参数。部署时使用同一 tag 的代码、文档和锁文件。
+本文描述 MatchAll 维护的 **3.0.0** Rust 原生 CLI（与归档 Python CLI 保持契约零差异），CLI 状态码与 JSON schema v1 沿用。下载和版本范围见 [v3.0.0](releases/v3.0.0.md)。图形应用另见 [Windows 桌面](windows-desktop.md)、[macOS 预览](macos-desktop.md)和 [Android](android-client.md)，它们不提供同一套 CLI 参数。部署时使用同一 tag 的代码与发行包。
 
 ## 命令
 
@@ -13,6 +13,9 @@
 | `swu-checkin status` | 否 | 否 | 否 | 读取已有非敏感状态文件 |
 | `swu-checkin import-token` | 是 | 否 | 是 | 实时校验 `fighter-auth-token` 与 `SWUDK_USERNAME` 一致后原子写入本地 TokenStore；不写状态、不提交签到 |
 | `swu-checkin clear-token` | 否 | 否 | 是 | 删除 `SWUDK_USERNAME` 在本地 TokenStore 中缓存的 token；不写状态、不提交签到 |
+| `swu-checkin notify` / `swu-checkin-notify` | 可能 | 否 | 否 | 读取 `status.json` 并按每日每渠道独占标记发送 Telegram Bot API / SMTP 通知（`argv[0]` 为 `swu-checkin-notify` 时自动进入） |
+| `swu-checkin actions-result RESULT_JSON GITHUB_OUTPUT` | 否 | 否 | 否 | 严格校验 schema v1 结果 JSON 并写入 Actions 输出变量 |
+| `swu-checkin admin set-credentials [--sync-notify]` | 是（probe） | 否 | 否 | Linux root 凭据安全录入与通知调度同步（`--sync-notify` 仅检查通知配置并同步 timer） |
 | `swu-checkin` | 是 | 可能 | 是 | 无子命令兼容入口；默认正式运行，受只读开关影响 |
 
 这里“只读”指不调用签到提交接口。认证和部分查询仍会使用 HTTP POST；不能用 HTTP 方法判断是否执行签到。
@@ -28,7 +31,7 @@ swu-checkin import-token --stdin
 swu-checkin clear-token
 ```
 
-源码环境可给命令加 `uv run --locked --no-dev` 前缀。`python -m swu_checkin.check_in` 保留兼容入口并接受同一组 CLI 参数。
+Rust 源码环境可运行 `cargo run --locked -p swu-cli -- --help`。旧 Python 参考包仍保留 `uv run --locked --no-dev` / `python -m swu_checkin.check_in` 兼容入口。
 
 ### 参数与兼容形式
 
@@ -128,7 +131,8 @@ GitHub Actions 当前实现还同时要求执行 step 的 `outcome=success`、CL
 | `XDG_RUNTIME_DIR` | 系统临时目录 fallback | POSIX 默认锁目录；设置时也必须能形成绝对路径 |
 | `XDG_CACHE_HOME` | `~/.cache` | POSIX 默认 token cache 根目录；未设置状态文件时使用 |
 | `LOCALAPPDATA` | Windows 用户目录 | Windows token cache/桌面数据根目录；仅默认锁在缺失时回退系统临时目录 |
-| `SWUDK_DEBUG_CREDENTIALS` | 关闭 | 值恰为 `1` 时输出安全认证阶段诊断，不含凭据值 |
+| `SWU_OCR_DIR` | 自动发现目录 | Rust OCR 资产目录覆写（包含 `common_old.onnx`、`charset.json`、`ocr-manifest.json`）；默认依次探测 `<exe_dir>/ocr`、`<exe_dir>/../ocr` 与编译期开发兜底 |
+| `ORT_DYLIB_PATH` | 自动发现同级目录 | 指定 ONNX Runtime `1.23.2` 动态库（`onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib`）路径 |
 
 默认 TokenStore 路径依次为：`SWUDK_STATUS_FILE` 同目录的 `auth-token-cache`；Windows 的 `%LOCALAPPDATA%\SWUCheckin\auth-token-cache`；POSIX 的 `$XDG_CACHE_HOME/swu-checkin/auth-token-cache` 或 `~/.cache/swu-checkin/auth-token-cache`。Windows 未设置 `LOCALAPPDATA` 且无状态路径覆盖时，TokenStore 不会改用临时目录。一个 cache 文件保存一个账号对应的记录，不是多账号凭据库。
 

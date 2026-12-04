@@ -799,6 +799,7 @@ def stage_rust_assets(
     commit: str,
     output: Path,
     repository_license: Path,
+    notes: Path | None = None,
 ) -> dict[str, Any]:
     """Verify all Rust release preflight inputs before writing any output files."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", version) or not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -810,6 +811,13 @@ def stage_rust_assets(
     repository_license_bytes = repository_license.read_bytes()
     if not repository_license_bytes:
         raise ValueError("repository LICENSE file is empty")
+    notes_bytes: bytes | None = None
+    if notes is not None:
+        if notes.is_symlink() or not notes.is_file():
+            raise ValueError(f"release notes file is missing or unsafe: {notes}")
+        notes_bytes = notes.read_bytes()
+        if not notes_bytes:
+            raise ValueError("release notes file is empty")
 
     # Validate every incoming directory completely before creating `output`.
     verified_windows = _verify_windows(windows_dir, version, commit, repository_license_bytes)
@@ -852,6 +860,8 @@ def stage_rust_assets(
         )
 
     (output / "LICENSE").write_bytes(repository_license_bytes)
+    if notes_bytes is not None:
+        (output / "RELEASE-NOTES.md").write_bytes(notes_bytes)
     (output / "WINDOWS-BUILD-INFO.json").write_bytes(verified_windows.build_info_bytes)
     (output / "WINDOWS-LICENSE-INVENTORY.json").write_bytes(verified_windows.license_inventory_bytes)
 
@@ -899,6 +909,7 @@ def stage_rust_assets(
     (output / "RUST-METRICS-SUMMARY.json").write_text(
         json.dumps(metrics_summary, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
 
     manifest = {
@@ -916,6 +927,7 @@ def stage_rust_assets(
     (output / "RUST-ASSET-MANIFEST.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
 
     checksum_lines = [
@@ -923,7 +935,7 @@ def stage_rust_assets(
         for path in sorted(output.iterdir())
         if path.is_file() and path.name != "SHA256SUMS.txt"
     ]
-    (output / "SHA256SUMS.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
+    (output / "SHA256SUMS.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
 
@@ -940,6 +952,7 @@ def main() -> int:
     parser.add_argument("--commit", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repository-license", type=Path, default=ROOT / "LICENSE")
+    parser.add_argument("--notes", type=Path, default=None)
     args = parser.parse_args()
 
     manifest = stage_rust_assets(
@@ -954,6 +967,7 @@ def main() -> int:
         commit=args.commit,
         output=args.output,
         repository_license=args.repository_license,
+        notes=args.notes,
     )
     print(
         json.dumps(

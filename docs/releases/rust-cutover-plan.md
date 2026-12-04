@@ -1,15 +1,15 @@
-# Rust 迁移切换与发布计划（PR #104 / rust-v2.4.1-pre.1）
+# Rust 迁移切换与发布记录（已完成默认切换：`v3.0.0`）
 
-本文档说明 `Maximora-byte/swu-checkin` 从 Python 2.4.1 / Chaquopy / PyInstaller 基线向 Rust 工作区（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104)，Squash 合入 commit `7640cdc`）分阶段切换的架构依据、实测指标对照、兼容保证、四阶段切换路线、平台回滚方案与发布治理边界。
+本文档说明 `Maximora-byte/swu-checkin` 从 Python 2.4.1 / Chaquopy / PyInstaller 基线向 Rust 工作区（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104) 合入 `7640cdc` → 预发布 [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md) → 生产切换 [`v3.0.0`](v3.0.0.md)）的架构依据、实测指标对照、兼容保证、四阶段切换路线、平台回滚方案与发布治理边界。
 
 > [!IMPORTANT]
-> PR `#104` 已合入 `main`，当前处于 **Phase B 跨平台验收与预发布阶段**（对应 Pre-release [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md)）。在 Phase B 灰度完成前，`.github/workflows/checkin.yml` 与 `.github/workflows/release.yml` 的生产默认实现继续保持为 Python（当前稳定基线 [v2.4.1](v2.4.1.md)）。本文引用的实测字节数来自 PR `#104` 对应 CI 运行（含完整 OCR 打包与统一 preflight 校验）；未经真实账号与实机验收的预发布产物不直接替代正式生产默认流。
+> **Phase C 默认切换已在 [`v3.0.0`](v3.0.0.md) 落地**：`.github/workflows/release.yml` 与 `.github/workflows/checkin.yml` 已正式切换为原生 Rust 流水线，工作区版本同步至 **3.0.0**（Android **2.0.0 / versionCode=11**），主生产服务器亦已在 `2026-12-04` 实机夜间观察后平滑晋升至 `v3.0.0`。当前处于 **Phase D（Python 弃用观察窗）**。
 
 ---
 
 ## 1. Rust Workspace 架构总览
 
-根 `Cargo.toml` 统一管理 7 个成员 crate（`version = "2.4.1"`、`edition = "2024"`、`rust-version = "1.89"`、`[profile.release]` 启用 `opt-level = "z"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "unwind"`）：
+根 `Cargo.toml` 统一管理 7 个成员 crate（`v3.0.0` 起 `version = "3.0.0"`、`edition = "2024"`、`rust-version = "1.89"`、`[profile.release]` 启用 `opt-level = "z"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "unwind"`）：
 
 | Crate | 职责 | 关键约束与隔离门禁 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@
 - **macOS 桌面预览**：
   - 沿用默认文件型钥匙串项（service `io.github.maximora-byte.swu-checkin.desktop-preview`，account `desktop-credentials-v1`），遇重复项只更新不先删后建；认证令牌仅驻留 `MemoryTokenStore`；`--scheduled` 固定退出码 `1`；“关于”弹窗内置 `AboutSlint` 组件（`LicenseRef-Slint-Royalty-free-2.0`）。
 - **Android 客户端**：
-  - 沿用正式包名 `io.github.maximorabyte.swucheckin`（`versionName = "1.1.4"`、`versionCode = 10`、`minSdk = 24`、`targetSdk = 36`），`SecureAccountStore`（AndroidKeyStore AES-256-GCM + AAD，位于 `noBackupFilesDir`）未作改动；同持久证书覆盖升级可直接解密既有保存账号。
+  - 沿用正式包名 `io.github.maximorabyte.swucheckin`（`v3.0.0` 周期内随 UniFFI 切换升级为 `versionName = "2.0.0"`、`versionCode = 11`、`minSdk = 24`、`targetSdk = 36`），`SecureAccountStore`（AndroidKeyStore AES-256-GCM + AAD，位于 `noBackupFilesDir`）保持不变；同持久证书从 `1.1.4 / code10` 覆盖升级可直接解密既有保存账号。
 
 ---
 
@@ -98,27 +98,28 @@
 - **生产不变边界**：
   - 合并至 `main` 后，生产自动签到 `.github/workflows/checkin.yml` 与正式发布 `.github/workflows/release.yml` **继续保持 Python 为默认路径**，不立即切换任何用户的自动调度或 Release 资产。
 
-### Phase B：候选预检、10 包资产审计与多平台灰度验收（进行中：[`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md)）
+### Phase B：候选预检、10 包资产审计与线上实机灰度验收（已完成）
 
 - **统一预检与 10 包清单审计**：
-  - 在 `main` 运行 [`.github/workflows/release-rust-preflight.yml`](../../.github/workflows/release-rust-preflight.yml)，调用 [`scripts/release/stage_rust_assets.py`](../../scripts/release/stage_rust_assets.py) 生成并审计 `RUST-ASSET-MANIFEST.json`、`RUST-METRICS-SUMMARY.json` 与 10 个发行包（Linux `x86_64`/`aarch64` × `no-ocr`/`with-ocr`、Windows `Portable.zip` + `Setup.exe`、macOS `arm64`/`x86_64` × `preview.zip` + CLI `.tar.gz`）的来源 commit、`source_dirty=false`、`SHA256SUMS.txt`、完整 `LICENSE-INVENTORY.json`（含 `Microsoft.ML.OnnxRuntime` 与 `ddddocr`）、`GLIBC_<=2.28` 与体积上限。
-- **离线与灰度验证**（具体命令见 [Rust 跨平台验收清单](rust-acceptance-checklist.md)）：
-  - 在 Windows x64 执行 [`scripts/windows/verify-rust-upgrade.ps1`](../../scripts/windows/verify-rust-upgrade.ps1) 验证携带 OCR 模型的 Portable ZIP 与 Setup 包，并执行 v2.4.1 → Rust 原地覆盖升级与卸载保留数据演练。
-  - 由账号持有人在受控主机执行只读 `doctor` / `probe` 检验（Linux / Windows / macOS / Android 持久签名候选包）。
-  - 通过 GitHub Actions `workflow_dispatch` 手动触发 [`.github/workflows/checkin-rust.yml`](../../.github/workflows/checkin-rust.yml) 进行 opt-in 灰度（分别覆盖 `no-ocr` 与 `with-ocr` 变体，核对 `actions-result` schema v1 解析与 Telegram/邮件告警链路）。
+  - 运行 [`.github/workflows/release-rust-preflight.yml`](../../.github/workflows/release-rust-preflight.yml) 与 [`scripts/release/stage_rust_assets.py`](../../scripts/release/stage_rust_assets.py)，完成 [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md) 预发布 10 个分发产物（28 文件同源暂存）及完整 `SHA256SUMS.txt` / 许可清单与 `GLIBC_<=2.28` 门禁。
+- **离线验证与主生产服务器实机夜间观察（`2026-12-04`，Ubuntu `aarch64`）**：
+  - 在 Windows x64 完成 [`scripts/windows/verify-rust-upgrade.ps1`](../../scripts/windows/verify-rust-upgrade.ps1)（含 OCR 的 Portable/Setup 与从 `v2.4.1` 原地覆盖升级）；在主生产 Ubuntu `aarch64` 服务器部署 `/opt/swu-checkin-rust` 并切换 `swu-checkin.service` 与 `swu-checkin-probe.service`（保留 `/opt/swu-checkin` Python `v2.4.1` 回滚目录与既有 OpenClaw 通知链路）。
+  - `21:42:14 CST`：只读探活 `swu-checkin-probe.service` 返回 `Result=success`（`[2] 已签到`）。
+  - `21:45:03–21:45:04 CST`：夜间定时正式运行 `swu-checkin.service` 返回 `Result=success`（`ExecMainStatus=0`，`0.269s` CPU，`[2] 已签到`），并在 `/var/lib/swu-checkin/status.json`（`0640`）原子写入当日成功记录。
+  - `21:50:00–21:50:10 CST`：OpenClaw `swu-checkin-notify.service` 正常读取上述 `status.json` 并完成当日通报收口（`Result=success`）。
 
-### Phase C：切换默认工作流与正式 Tag 发布
+### Phase C：切换默认工作流与正式 Tag 发布（已在 `v3.0.0` 完成）
 
-- **前置门槛**：Phase B 全平台升级、回滚与灰度记录全部通过并归档；无阻塞性兼容或安全回归。
 - **默认切换动作**：
-  - 将 [`.github/workflows/checkin.yml`](../../.github/workflows/checkin.yml) 切换为下载并验证 `SHA256SUMS.txt` 后的 Rust Linux CLI（对齐 `checkin-rust.yml` 逻辑并启用三时段 `schedule`）。
-  - 将 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 默认发布流水线切换至 Rust 资产集与同源 staged 校验。
-  - 创建包含最终切换说明的版本 tag（`v*`，位于 `origin/main` 祖先链上），在本机持久签名库签出 Android 正式 APK 并通过 `scripts/android/verify_signed_apk.py`，与 CI staged 资产一致核验后创建正式 GitHub Release（Release 正文保留 Slint 署名与限制声明）。
+  - [`.github/workflows/checkin.yml`](../../.github/workflows/checkin.yml) 已切换为下载并验证 `SHA256SUMS.txt` 后的 Rust Linux `with-ocr` CLI（默认 `v3.0.0`，保留 `workflow_dispatch` 与每日三时段 `schedule`）。
+  - [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 已切换为调用 `rust-cli.yml`、`windows-desktop-rust.yml`、`macos-desktop-rust.yml`、`android-feasibility.yml` 并经 `stage_rust_assets.py`（29 文件暂存）生成正式 Draft Release。
+  - 工作区统一晋升至 `3.0.0`（Android `2.0.0 / versionCode=11`），打上 `v3.0.0` tag；本机持久签名库签出 `SWUCheckin-2.0.0-android.apk` 并经 `scripts/android/verify_signed_apk.py` 校验，并入 `v3.0.0`（共 34 个资产）后发布为 `Latest Release`。
+  - 全部文档与 [`docs/agent-deployment.md`](../agent-deployment.md)（AI Agent 一键部署协议）已同步刷新；主生产服务器升级切换至 `v3.0.0`。
 
-### Phase D：Python 弃用观察窗与清理
+### Phase D：Python 弃用观察窗与清理（当前阶段）
 
-- **观察期**：保留 Python `src/swu_checkin`、兼容轮子构建与回滚引用一段明确观察期；**严禁改写历史 Python 版 tag 的原始资产与校验和**。
-- **收尾清理**：在观察期无回退且各平台稳定运行后，择机移除过渡性灰度工作流（如单独的 `checkin-rust.yml` 冗余副本）及已退役的 Python 桌面/打包/Actions 旧脚本，并将 `DEPLOYMENT.md`、`GITHUB_ACTIONS.md`、`docs/` 默认安装与排查说明统一指向 Rust 版产物。
+- **观察期**：继续保留 Python `src/swu_checkin` 源码、兼容测试与 `diff_cli.py` 契约比对及历史 `v2.4.1` / `rust-v2.4.1-pre.1` tag 一段明确观察期；**严禁改写历史 Python 版 tag 的原始资产与校验和**。
+- **收尾清理**：在观察期无回退且各平台稳定运行后，择机在单独 PR 中下线过渡性灰度工作流（如单独的 `checkin-rust.yml` 冗余副本）及已退役的 Python 桌面打包旧脚本。
 
 ---
 

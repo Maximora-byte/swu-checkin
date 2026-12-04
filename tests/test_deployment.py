@@ -64,9 +64,10 @@ def test_actions_use_locked_dependencies_and_shanghai_timezone():
     ci = _read(".github/workflows/ci.yml")
 
     assert "TZ: Asia/Shanghai" in workflow
-    assert "uv sync --locked --no-dev --python 3.13" in workflow
-    assert "uv run --locked --no-dev swu-checkin --json" in workflow
-    assert "python -m swu_checkin.actions_result" in workflow
+    assert "sha256sum -c tarball.sha256" in workflow
+    assert '(cd "$install_dir" && sha256sum -c SHA256SUMS.txt)' in workflow
+    assert '"$SWU_CLI_BIN" run --json' in workflow
+    assert '"$SWU_CLI_BIN" actions-result' in workflow
     assert "tail -1" not in workflow
     assert "BASH_REMATCH" not in workflow
     assert "pip install" not in workflow
