@@ -6,9 +6,35 @@ rust-version.workspace = true
 license-file.workspace = true
 publish = false
 
+[lib]
+name = "swu_desktop"
+path = "src/lib.rs"
+
 [[bin]]
 name = "SWUCheckin"
 path = "src/main.rs"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slint = { version = "=1.16.1", default-features = false, features = ["std", "compat-1-2", "backend-winit-x11", "renderer-software", "accessibility"] }
 swu-core = { path = "../swu-core" }
+swu-ocr = { path = "../swu-ocr" }
+swu-platform = { path = "../swu-platform" }
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+
+[build-dependencies]
+slint-build = "=1.16.1"

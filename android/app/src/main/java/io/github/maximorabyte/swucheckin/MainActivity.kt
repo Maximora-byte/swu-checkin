@@ -81,7 +81,7 @@ private fun EnvironmentResult(result: String, busy: Boolean) {
             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         else if (report == null) Text(result, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         else {
-            EnvironmentCheck("应用核心", report.optBoolean("python_313") && report.optBoolean("core_import") && report.optBoolean("ocr_not_loaded"))
+            EnvironmentCheck("应用核心", report.optBoolean("core_ready") && report.optBoolean("ocr_not_loaded"))
             EnvironmentCheck("时区与时间", report.optBoolean("timezone"))
             EnvironmentCheck("本地文件存取", report.optBoolean("private_storage"))
             EnvironmentCheck("重复操作保护", report.optBoolean("formal_lock_contention") && report.optBoolean("formal_lock_released"))

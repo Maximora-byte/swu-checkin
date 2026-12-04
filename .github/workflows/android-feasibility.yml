@@ -31,12 +31,17 @@ jobs:
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           uv python install 3.13
           dirname "$(uv python find 3.13)" >> "$GITHUB_PATH"
+          rustup toolchain install 1.89.0 --profile minimal --target aarch64-linux-android --target x86_64-linux-android --no-self-update
+          cargo install --locked cargo-ndk --version 4.1.2
           # Do not auto-accept new licenses: runner images already include SDK licenses.
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;35.0.0' </dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' </dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Verify Gradle wrapper
         run: echo '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
-      - name: Build Python 3.13 dual-ABI debug APK and lint
+      - name: Build Rust JNI libraries and UniFFI Kotlin bindings
+        run: bash scripts/android/build-rust-jni.sh --profile debug
+      - name: Build Rust UniFFI dual-ABI debug APK and lint
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
       - name: Verify exact resolved Maven license inventory

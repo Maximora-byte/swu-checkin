@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.maximorabyte.swucheckin.bindings.runEnvironmentProbe
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -25,10 +26,9 @@ object ProbeRunner {
         busy = true
         worker.execute {
             val output = try {
-                PythonRuntime.instance(application).getModule("android_probe")
-                    .callAttr("run", application.noBackupFilesDir.absolutePath, withHttps).toString()
+                runEnvironmentProbe(application.noBackupFilesDir.absolutePath, withHttps)
             } catch (_: Exception) {
-                // Never surface arbitrary Python/HTTP exceptions to UI or Logcat.
+                // Never surface arbitrary FFI/HTTP exceptions to UI or Logcat.
                 "运行环境验证失败；请查看已脱敏的测试报告。"
             }
             main.post {

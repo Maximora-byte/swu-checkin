@@ -1,0 +1,623 @@
+import { LineEdit, Palette, TextEdit } from "std-widgets.slint";
+import {
+    ButtonKind,
+    CampusButton,
+    CampusCheckBox,
+    CampusRadio,
+    Card,
+    PillKind,
+    StatusPill,
+    Theme,
+} from "./components.slint";
+import { AboutDialogContent } from "./about_slint.slint";
+
+export { PillKind }
+
+export enum DialogKind {
+    none,
+    confirm-checkin,
+    confirm-schedule,
+    confirm-delete-credentials,
+    notice,
+    about,
+}
+
+export component AppWindow inherits Window {
+    title: root.window-title;
+    preferred-width: 960px;
+    preferred-height: root.explicit-credentials ? 740px : 700px;
+    min-width: 820px;
+    min-height: 620px;
+    background: Theme.background;
+    default-font-family: root.font-family;
+    default-font-size: 13px;
+
+    in property <string> window-title: "SWU 查寝 2.4.1 · MatchAll";
+    in property <string> app-version: "2.4.1";
+    in property <string> font-family: "Microsoft YaHei UI";
+    in property <bool> scheduling-enabled: true;
+    in property <bool> explicit-credentials: false;
+    in property <string> credential-notice: "只有点击“保存账号”才会保存；使用 Windows 当前用户加密保护。";
+    in property <string> location-warning: "本工具不测量真实 GPS；提交使用学校记录的固定寝室坐标，不代表您当前的位置。";
+
+    in-out property <string> username: "";
+    in-out property <string> password: "";
+    in-out property <bool> reveal-password: false;
+    in-out property <bool> busy: false;
+    in-out property <string> status-pill-text: "就绪（未联网）";
+    in-out property <PillKind> status-pill-kind: PillKind.idle;
+
+    in-out property <string> schedule-selected-mode: "probe";
+    in-out property <bool> schedule-checked: false;
+    in-out property <bool> schedule-state-known: false;
+    in-out property <bool> schedule-active: false;
+    in-out property <string> schedule-status-text: "计划任务状态未知（正在读取本地状态）";
+    in-out property <string> log-text: "";
+
+    in-out property <DialogKind> active-dialog: DialogKind.none;
+    in-out property <string> dialog-title: "";
+    in-out property <string> dialog-body: "";
+    in-out property <string> dialog-confirm-label: "确认";
+    in-out property <string> dialog-cancel-label: "否（取消）";
+
+    callback save-credentials-clicked();
+    callback load-credentials-clicked();
+    callback delete-credentials-requested();
+    callback delete-credentials-confirmed();
+    callback probe-clicked();
+    callback diagnose-clicked();
+    callback status-clicked();
+    callback checkin-requested();
+    callback checkin-confirmed();
+    callback schedule-toggle-requested(bool);
+    callback schedule-checkin-confirmed();
+    callback schedule-dialog-cancelled();
+
+    init => {
+        Palette.color-scheme = ColorScheme.light;
+    }
+
+    private property <bool> main-controls-enabled: !root.busy && root.active-dialog == DialogKind.none;
+
+    public function open-notice(title: string, body: string) {
+        root.dialog-title = title;
+        root.dialog-body = body;
+        root.active-dialog = DialogKind.notice;
+    }
+
+    public function open-confirm-checkin(title: string, body: string) {
+        root.dialog-title = title;
+        root.dialog-body = body;
+        root.dialog-confirm-label = "是，提交签到";
+        root.dialog-cancel-label = "否（取消）";
+        root.active-dialog = DialogKind.confirm-checkin;
+    }
+
+    public function open-confirm-schedule(title: string, body: string) {
+        root.dialog-title = title;
+        root.dialog-body = body;
+        root.dialog-confirm-label = "是，授权自动签到";
+        root.dialog-cancel-label = "否（取消）";
+        root.active-dialog = DialogKind.confirm-schedule;
+    }
+
+    public function open-confirm-delete-credentials(title: string, body: string) {
+        root.dialog-title = title;
+        root.dialog-body = body;
+        root.dialog-confirm-label = "是，清除";
+        root.dialog-cancel-label = "否（取消）";
+        root.active-dialog = DialogKind.confirm-delete-credentials;
+    }
+
+    public function open-about() {
+        root.active-dialog = DialogKind.about;
+    }
+
+    public function close-dialog() {
+        let was = root.active-dialog;
+        root.active-dialog = DialogKind.none;
+        if (was == DialogKind.confirm-schedule) {
+            root.schedule-dialog-cancelled();
+        }
+    }
+
+    MenuBar {
+        Menu {
+            title: "帮助";
+            MenuItem {
+                title: "关于";
+                activated => {
+                    if (root.active-dialog == DialogKind.none) {
+                        root.open-about();
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        // Header band
+        Rectangle {
+            background: Theme.brand;
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 16px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: "SWU 查寝 · MatchAll";
+                        color: Theme.brand-muted;
+                        font-family: root.font-family;
+                        font-size: 12px;
+                    }
+                    Text {
+                        text: "西南大学寝室签到助手";
+                        color: Theme.brand-text;
+                        font-family: root.font-family;
+                        font-size: 22px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "版本 " + root.app-version + "  ·  打开软件不会联网或提交签到。请先检测，再按需手动执行。";
+                        color: Theme.brand-muted;
+                        font-family: root.font-family;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    VerticalLayout {
+                        alignment: center;
+                        StatusPill {
+                            text: root.status-pill-text;
+                            kind: root.status-pill-kind;
+                            font-family: root.font-family;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CampusButton {
+                            text: "关于";
+                            accessible-title: "打开关于与 Slint 许可信息";
+                            kind: ButtonKind.header-subtle;
+                            enabled: root.active-dialog == DialogKind.none;
+                            font-family: root.font-family;
+                            clicked => { root.open-about(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main body
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 12px;
+            padding-bottom: 16px;
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            // Caution banner
+            Rectangle {
+                background: Theme.caution-bg;
+                border-radius: 5px;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 10px;
+                    Text {
+                        text: "注意";
+                        color: Theme.caution;
+                        font-family: root.font-family;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: top;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.location-warning;
+                        color: Theme.caution-text;
+                        font-family: root.font-family;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Two-column workspace
+            HorizontalLayout {
+                spacing: 16px;
+                vertical-stretch: 1;
+
+                // Left column (account + actions)
+                VerticalLayout {
+                    horizontal-stretch: 5;
+                    spacing: 12px;
+
+                    Card {
+                        title: "校园账号";
+                        font-family: root.font-family;
+
+                        Text {
+                            text: "学号 / 账号";
+                            color: Theme.muted;
+                            font-family: root.font-family;
+                            font-size: 12px;
+                        }
+                        username-edit := LineEdit {
+                            accessible-label: "学号 / 账号";
+                            placeholder-text: "请输入学号或校园网账号";
+                            enabled: root.main-controls-enabled;
+                            text <=> root.username;
+                            accepted => { password-edit.focus(); }
+                        }
+
+                        Text {
+                            text: "密码";
+                            color: Theme.muted;
+                            font-family: root.font-family;
+                            font-size: 12px;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            password-edit := LineEdit {
+                                horizontal-stretch: 1;
+                                accessible-label: "密码";
+                                placeholder-text: "请输入密码";
+                                enabled: root.main-controls-enabled;
+                                input-type: root.reveal-password ? InputType.text : InputType.password;
+                                text <=> root.password;
+                            }
+                            CampusButton {
+                                text: root.reveal-password ? "隐藏" : "显示";
+                                accessible-title: root.reveal-password ? "隐藏密码" : "显示密码";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.reveal-password = !root.reveal-password; }
+                            }
+                        }
+
+                        CampusButton {
+                            text: "保存账号";
+                            kind: ButtonKind.secondary;
+                            enabled: root.main-controls-enabled;
+                            font-family: root.font-family;
+                            clicked => { root.save-credentials-clicked(); }
+                        }
+
+                        if root.explicit-credentials: HorizontalLayout {
+                            spacing: 6px;
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "读取已存账号";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.load-credentials-clicked(); }
+                            }
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "清除已存账号…";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.delete-credentials-requested(); }
+                            }
+                        }
+
+                        Text {
+                            text: root.credential-notice;
+                            color: Theme.muted;
+                            font-family: root.font-family;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Card {
+                        title: "签到操作";
+                        font-family: root.font-family;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "只读检测";
+                                kind: ButtonKind.primary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.probe-clicked(); }
+                            }
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "检测登录";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.diagnose-clicked(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "本地状态";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.status-clicked(); }
+                            }
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "手动签到…";
+                                kind: ButtonKind.caution;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.checkin-requested(); }
+                            }
+                        }
+
+                        Text {
+                            text: "检测不会提交签到；手动签到前会再次请你确认本人在寝。";
+                            color: Theme.muted;
+                            font-family: root.font-family;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // Right column (schedule or macOS notice + log)
+                VerticalLayout {
+                    horizontal-stretch: 6;
+                    spacing: 12px;
+
+                    if root.scheduling-enabled: Card {
+                        title: "Windows 每日计划任务（默认关闭）";
+                        font-family: root.font-family;
+
+                        HorizontalLayout {
+                            spacing: 14px;
+                            CampusRadio {
+                                text: "只读检测（不提交）";
+                                selected: root.schedule-selected-mode == "probe";
+                                enabled: root.main-controls-enabled && root.schedule-state-known && !root.schedule-active;
+                                font-family: root.font-family;
+                                selected-clicked => { root.schedule-selected-mode = "probe"; }
+                            }
+                            CampusRadio {
+                                text: "自动签到（会提交）";
+                                selected: root.schedule-selected-mode == "checkin";
+                                enabled: root.main-controls-enabled && root.schedule-state-known && !root.schedule-active;
+                                font-family: root.font-family;
+                                selected-clicked => { root.schedule-selected-mode = "checkin"; }
+                            }
+                        }
+
+                        CampusCheckBox {
+                            text: "启用每日计划任务";
+                            checked: root.schedule-checked;
+                            enabled: root.main-controls-enabled && root.schedule-state-known;
+                            font-family: root.font-family;
+                            toggled => {
+                                root.schedule-toggle-requested(!root.schedule-checked);
+                            }
+                        }
+
+                        Text {
+                            text: root.schedule-status-text;
+                            color: Theme.text;
+                            font-family: root.font-family;
+                            font-size: 13px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            text: "北京时间每日 21:10、21:29、21:45 运行；电脑须开机联网且用户已登录，睡眠或关机时不保证运行。切换模式前请先关闭任务，再选择模式并重新启用。计划任务需要先保存账号。";
+                            color: Theme.muted;
+                            font-family: root.font-family;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if !root.scheduling-enabled: Card {
+                        title: "macOS 预览版";
+                        font-family: root.font-family;
+
+                        Text {
+                            text: "仅支持手动操作；不创建后台任务或登录启动项。未提供 Developer ID 签名和 Apple 公证；仍需真实 Mac 干净用户验收。";
+                            color: Theme.muted;
+                            font-family: root.font-family;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Card {
+                        title: "运行记录";
+                        font-family: root.font-family;
+                        vertical-stretch: 1;
+
+                        log-view := TextEdit {
+                            vertical-stretch: 1;
+                            min-height: 180px;
+                            read-only: true;
+                            wrap: word-wrap;
+                            font-size: 13px;
+                            font-family: root.font-family;
+                            text: root.log-text;
+                            accessible-description: "操作与状态运行记录";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // In-window modal overlay for confirmations, notices, and AboutSlint
+    if root.active-dialog != DialogKind.none: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: #0f241c80;
+
+        // Absorb background pointer events
+        TouchArea { }
+
+        if root.active-dialog == DialogKind.about: AboutDialogContent {
+            width: min(root.width - 48px, 440px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            app-version: root.app-version;
+            font-family: root.font-family;
+            close-requested => { root.close-dialog(); }
+        }
+
+        if root.active-dialog == DialogKind.notice: Rectangle {
+            width: min(root.width - 48px, 440px);
+            height: notice-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            init => {
+                notice-ok-btn.focus();
+            }
+
+            FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Escape || event.text == Key.Return) {
+                        root.close-dialog();
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                notice-layout := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: root.dialog-title;
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.dialog-body;
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        notice-ok-btn := CampusButton {
+                            text: "确定";
+                            kind: ButtonKind.primary;
+                            font-family: root.font-family;
+                            clicked => { root.close-dialog(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.active-dialog == DialogKind.confirm-checkin
+           || root.active-dialog == DialogKind.confirm-schedule
+           || root.active-dialog == DialogKind.confirm-delete-credentials: Rectangle {
+            width: min(root.width - 48px, 480px);
+            height: confirm-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            init => {
+                confirm-cancel-btn.focus();
+            }
+
+            FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.close-dialog();
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                confirm-layout := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: root.dialog-title;
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.dialog-body;
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        confirm-cancel-btn := CampusButton {
+                            text: root.dialog-cancel-label;
+                            kind: ButtonKind.secondary;
+                            font-family: root.font-family;
+                            clicked => { root.close-dialog(); }
+                        }
+                        CampusButton {
+                            text: root.dialog-confirm-label;
+                            kind: ButtonKind.caution;
+                            font-family: root.font-family;
+                            clicked => {
+                                let kind = root.active-dialog;
+                                root.active-dialog = DialogKind.none;
+                                if (kind == DialogKind.confirm-checkin) {
+                                    root.checkin-confirmed();
+                                } else if (kind == DialogKind.confirm-schedule) {
+                                    root.schedule-checkin-confirmed();
+                                } else if (kind == DialogKind.confirm-delete-credentials) {
+                                    root.delete-credentials-confirmed();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

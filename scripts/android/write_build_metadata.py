@@ -16,13 +16,14 @@ def metadata() -> dict:
 
     if git("status", "--porcelain"):
         raise ValueError("signed distribution preview requires a clean reviewed source checkout")
+    cargo_manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "source_commit": git("rev-parse", "HEAD"),
         "source_tree": git("rev-parse", "HEAD^{tree}"),
         "source_dirty": False,
-        "project_version": tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"],
-        "uv_lock_sha256": hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest(),
+        "project_version": cargo_manifest["workspace"]["package"]["version"],
+        "cargo_lock_sha256": hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest(),
         "android_version": "1.1.4",
         "android_version_code": 10,
         "developer": "MatchAll",

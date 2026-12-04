@@ -1,4 +1,4 @@
-"""Verify the exact production preview: persistent cert, manifest, licenses and ELF alignment."""
+"""Verify the exact production preview: persistent cert, manifest, licenses, clean Rust FFI, and ELF alignment."""
 
 from __future__ import annotations
 
@@ -7,39 +7,32 @@ import hashlib
 import json
 import os
 import re
-import struct
 import subprocess
-from io import BytesIO
+import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
 if __package__:
-    from .verify_apk import inspect_apk
+    from .verify_apk import elf_dynamic_strings, inspect_apk, verify_elf
 else:
-    from verify_apk import inspect_apk
+    from verify_apk import elf_dynamic_strings, inspect_apk, verify_elf
 
 APP_ID = "io.github.maximorabyte.swucheckin"
 ROOT = Path(__file__).resolve().parents[2]
 VERSION_NAME = "1.1.4"
 VERSION_CODE = 10
-
-
-def verify_elf(data: bytes) -> None:
-    if data[:6] != b"\x7fELF\x02\x01":
-        raise ValueError("expected little-endian 64-bit ELF")
-    offset = struct.unpack_from("<Q", data, 32)[0]
-    size, count = struct.unpack_from("<HH", data, 54)
-    if size != 56 or not count or offset + size * count > len(data):
-        raise ValueError("invalid ELF program headers")
-    loads = 0
-    for index in range(count):
-        kind, _, file_offset, address, _, _, _, alignment = struct.unpack_from("<IIQQQQQQ", data, offset + index * size)
-        if kind == 1:
-            loads += 1
-            if alignment < 16384 or file_offset % 16384 != address % 16384:
-                raise ValueError("ELF load segment is not 16 KB aligned")
-    if not loads:
-        raise ValueError("ELF has no load segments")
+SYNTHETIC_SYMBOL_MARKERS = (
+    "debug_lock_try_once",
+    "debug_lock_hold",
+    "debug_lock_release",
+    "androidcheckinclient_new_synthetic",
+    "synthetic_submissions",
+    "synthetic_set_state",
+    "synthetic_set_student",
+    "synthetic_set_unexpected_failure",
+    "synthetic_has_cached_token",
+)
+SYNTHETIC_BYTE_MARKERS = tuple(marker.encode("ascii") for marker in SYNTHETIC_SYMBOL_MARKERS)
 
 
 def verify_manifest(text: str) -> None:
@@ -62,6 +55,22 @@ def certificate_digest(text: str) -> str:
     if len(matches) != 1 or re.search(r"^Signer #[2-9]", text, re.MULTILINE):
         raise ValueError("expected exactly one APK signing certificate")
     return matches[0].lower()
+
+
+def _expected_project_version() -> str:
+    cargo_manifest = ROOT / "Cargo.toml"
+    if cargo_manifest.is_file():
+        return tomllib.loads(cargo_manifest.read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    return "2.4.1"
+
+
+def _reject_synthetic_symbols(data: bytes) -> None:
+    if any(marker in data for marker in SYNTHETIC_BYTE_MARKERS):
+        raise ValueError("synthetic-test symbols in production native library")
+    for symbol in elf_dynamic_strings(data):
+        lowered = symbol.lower()
+        if any(marker in lowered for marker in SYNTHETIC_SYMBOL_MARKERS):
+            raise ValueError("synthetic-test symbols in production native library")
 
 
 def verify(args: argparse.Namespace) -> dict:
@@ -88,11 +97,16 @@ def verify(args: argparse.Namespace) -> dict:
     native = {}
 
     def inspect(name: str, data: bytes) -> None:
-        if "android_lock_probe" in name:
-            raise ValueError("debug Python lock probe in production APK")
+        lowered = name.lower()
+        if any(marker in lowered for marker in ("android_lock_probe", "android_demo", "chaquopy", "libpython", ".imy")):
+            raise ValueError("debug or legacy runtime artifact in production APK")
         if data.startswith(b"\x7fELF"):
             verify_elf(data)
+            _reject_synthetic_symbols(data)
             native[name] = hashlib.sha256(data).hexdigest()
+
+    expected_version = _expected_project_version()
+    expected_cargo_lock_sha256 = hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest()
 
     with ZipFile(args.apk) as apk:
         try:
@@ -107,21 +121,16 @@ def verify(args: argparse.Namespace) -> dict:
             provenance.get("source_commit") != commit
             or provenance.get("source_tree") != tree
             or provenance.get("source_dirty") is not False
-            or provenance.get("project_version") != "2.4.1"
+            or provenance.get("project_version") != expected_version
             or provenance.get("android_version") != VERSION_NAME
             or provenance.get("android_version_code") != VERSION_CODE
             or provenance.get("developer") != "MatchAll"
             or provenance.get("preview") is not False
-            or provenance.get("uv_lock_sha256") != hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest()
+            or provenance.get("cargo_lock_sha256") != expected_cargo_lock_sha256
         ):
             raise ValueError("signed preview source or version does not match reviewed checkout")
         for name in apk.namelist():
-            data = apk.read(name)
-            inspect(name, data)
-            if name.startswith("assets/chaquopy/") and name.endswith((".imy", ".zip")):
-                with ZipFile(BytesIO(data)) as inner:
-                    for entry in inner.namelist():
-                        inspect(f"{name}!{entry}", inner.read(entry))
+            inspect(name, apk.read(name))
     if not native:
         raise ValueError("missing packaged native libraries")
     return {
@@ -148,4 +157,3 @@ if __name__ == "__main__":
     args = parser.parse_args()
     result = verify(args)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print("Signed production preview verification passed")

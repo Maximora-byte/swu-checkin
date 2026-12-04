@@ -144,7 +144,7 @@ def test_signed_preview_rejects_source_changes_after_metadata_generation(tmp_pat
     verifier = apk_verifier
 
     commit, tree = "a" * 40, "b" * 40
-    lock = tmp_path / "uv.lock"
+    lock = tmp_path / "Cargo.lock"
     lock.write_bytes(b"reviewed dependency lock")
     certificate = tmp_path / "certificate.cer"
     certificate.write_bytes(b"fixture DER certificate")
@@ -167,7 +167,7 @@ def test_signed_preview_rejects_source_changes_after_metadata_generation(tmp_pat
         "android_version_code": 10,
         "developer": "MatchAll",
         "preview": False,
-        "uv_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
+        "cargo_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
     }
     apk = tmp_path / "fixture.apk"
     with ZipFile(apk, "w") as package:
@@ -213,6 +213,69 @@ def test_signed_preview_rejects_source_changes_after_metadata_generation(tmp_pat
     dirty.clear()
     lock.write_bytes(b"changed dependency lock after metadata was created")
     with pytest.raises(ValueError, match="source or version"):
+        verifier.verify(arguments)
+
+
+def test_signed_preview_rejects_synthetic_test_symbols_in_native_library(tmp_path, monkeypatch):
+    """A release APK must never ship Rust synthetic-test exports."""
+    import argparse
+    import hashlib
+    import json
+    import subprocess
+    from zipfile import ZipFile
+
+    verifier = apk_verifier
+    commit, tree = "a" * 40, "b" * 40
+    lock = tmp_path / "Cargo.lock"
+    lock.write_bytes(b"reviewed dependency lock")
+    certificate = tmp_path / "certificate.cer"
+    certificate.write_bytes(b"fixture DER certificate")
+    cert_digest = hashlib.sha256(certificate.read_bytes()).hexdigest()
+    manifest = (
+        "package: name='io.github.maximorabyte.swucheckin' versionCode='10' versionName='1.1.4'\n"
+        "sdkVersion:'24'\ntargetSdkVersion:'36'\n"
+    )
+    native = bytearray(120)
+    native[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<Q", native, 32, 64)
+    struct.pack_into("<HH", native, 54, 56, 1)
+    struct.pack_into("<IIQQQQQQ", native, 64, 1, 5, 0, 0, 0, 1, 1, 16384)
+    native.extend(b"\x00uniffi_swu_android_ffi_fn_func_debug_lock_try_once\x00")
+    provenance = {
+        "source_commit": commit,
+        "source_tree": tree,
+        "source_dirty": False,
+        "project_version": "2.4.1",
+        "android_version": "1.1.4",
+        "android_version_code": 10,
+        "developer": "MatchAll",
+        "preview": False,
+        "cargo_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
+    }
+    apk = tmp_path / "synthetic-leak.apk"
+    with ZipFile(apk, "w") as package:
+        package.writestr("assets/BUILD-INFO.json", json.dumps(provenance))
+        package.writestr("lib/arm64-v8a/libswu_android_ffi.so", native)
+
+    def git(command, **kwargs):
+        if "status" in command:
+            return ""
+        return commit + "\n" if command[-1] == "HEAD" else tree + "\n"
+
+    def run(command, **kwargs):
+        output = ""
+        if "badging" in command:
+            output = manifest
+        elif "--print-certs" in command:
+            output = f"Signer #1 certificate SHA-256 digest: {cert_digest}\n"
+        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+
+    monkeypatch.setattr(verifier, "ROOT", tmp_path)
+    monkeypatch.setattr(verifier, "inspect_apk", lambda _: {})
+    monkeypatch.setattr(verifier.subprocess, "run", run)
+    monkeypatch.setattr(verifier.subprocess, "check_output", git)
+    arguments = argparse.Namespace(apk=apk, sdk=tmp_path, java=tmp_path / "java", certificate=certificate)
+    with pytest.raises(ValueError, match="synthetic-test symbols"):
         verifier.verify(arguments)
 
 
