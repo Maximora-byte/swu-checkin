@@ -185,7 +185,6 @@ def test_reviewed_assets_keep_original_project_and_runtime_license_text():
                 "--manifest-path",
                 str(ROOT / "Cargo.toml"),
                 "--locked",
-                "--offline",
                 "-p",
                 "swu-android-ffi",
                 "--target",

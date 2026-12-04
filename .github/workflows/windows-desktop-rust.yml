@@ -14,9 +14,11 @@ on:
       - crates/swu-core/**
       - crates/swu-platform/**
       - crates/swu-cli/**
+      - crates/swu-ocr/**
       - scripts/windows/build-rust.ps1
       - packaging/windows/swu-checkin-rust.iss
       - packaging/rust/ort-manifest.json
+      - packaging/rust/licenses/**
       - .github/workflows/windows-desktop-rust.yml
 
 permissions:

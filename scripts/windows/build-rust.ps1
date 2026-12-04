@@ -191,6 +191,8 @@ root, build_info, ort_manifest_path, target, version, rustc_ver, ocr_bundled_str
 root = pathlib.Path(root)
 build_info = pathlib.Path(build_info)
 ort_manifest = json.loads(pathlib.Path(ort_manifest_path).read_text(encoding='utf-8'))
+rust_lic_root = root / 'packaging/rust/licenses'
+rust_sources = json.loads((rust_lic_root / 'SOURCES.json').read_text(encoding='utf-8'))
 
 def cmd(*args):
     return subprocess.check_output(args, cwd=root, text=True, encoding='utf-8').strip()
@@ -240,6 +242,23 @@ for pkg in sorted(meta['packages'], key=lambda p: p['id']):
                 'sha256': sha256_bytes(dest.read_bytes()),
                 'source': f"crate {pkg['name']}=={pkg['version']}: {rel_in_pkg}",
             })
+        if not files:
+            crate_key = f"{pkg['name']}=={pkg['version']}"
+            for fname in rust_sources['crates'].get(crate_key, ()):
+                entry = rust_sources['files'][fname]
+                src = rust_lic_root / fname
+                data = src.read_bytes()
+                if sha256_bytes(data) != entry['sha256']:
+                    raise RuntimeError(f'Pinned upstream Rust license SHA256 mismatch: {fname}')
+                dest = build_info / 'licenses' / f"{pkg['name']}-{pkg['version']}" / fname
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                rel_out = dest.relative_to(build_info).as_posix()
+                files.append({
+                    'path': rel_out,
+                    'sha256': entry['sha256'],
+                    'source': entry['source'],
+                })
         if not files:
             missing.append(pkg['name'])
     components.append({

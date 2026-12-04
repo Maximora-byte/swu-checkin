@@ -14,8 +14,10 @@ on:
       - crates/swu-core/**
       - crates/swu-platform/**
       - crates/swu-cli/**
+      - crates/swu-ocr/**
       - scripts/macos/build-rust.sh
       - packaging/rust/ort-manifest.json
+      - packaging/rust/licenses/**
       - .github/workflows/macos-desktop-rust.yml
 
 permissions:
@@ -43,6 +45,12 @@ jobs:
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.15"
+          enable-cache: true
+
       - name: Prepare locked Rust 1.89.0 toolchain
         run: |
           rustup toolchain install 1.89.0 --profile minimal --target ${{ matrix.target }} --no-self-update
@@ -51,15 +59,18 @@ jobs:
       - name: Fetch dependencies and run desktop & platform tests offline
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
+          SWU_TEST_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: |
           test "$(uname -m)" = "$EXPECTED_ARCH"
+          uv python install 3.13
+          uv sync --locked --all-groups --python 3.13
           cargo fetch --locked
           cargo test --offline --locked -p swu-desktop
           cargo test --offline --locked -p swu-platform
 
       - name: Build native Rust .app bundle and standalone CLI
         env:
-          PYTHON: python3
+          PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: ./scripts/macos/build-rust.sh
 
       - name: Upload unnotarized Rust macOS preview and CLI

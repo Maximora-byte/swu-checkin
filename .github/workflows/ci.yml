@@ -272,6 +272,8 @@ jobs:
       - name: Prepare Linux MSRV and cargo-deny
         if: runner.os == 'Linux'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev pkg-config
           rustup toolchain install 1.89.0 --profile minimal --no-self-update
           release=cargo-deny-0.22.2-x86_64-unknown-linux-musl
           tarball="$RUNNER_TEMP/$release.tar.gz"
