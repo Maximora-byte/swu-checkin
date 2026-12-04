@@ -7,14 +7,13 @@ use std::io::Read;
 use std::time::Duration;
 
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
-use reqwest::blocking::Client;
-use reqwest::header::{CONTENT_ENCODING, COOKIE, HeaderValue, LOCATION, SET_COOKIE};
+use reqwest::blocking::{Client, ClientBuilder};
+use reqwest::header::{COOKIE, HeaderValue, LOCATION, SET_COOKIE};
 use serde_json::Value;
 use url::Url;
 
 use crate::auth::{AuthError, AuthFailureReason};
 use crate::des::des_encrypt_pair;
-use crate::html_dom::HtmlDocument;
 use crate::identity::{choose_identity_code, identity_selection_data};
 use crate::oauth_flow::{
     AuthRedirectTarget, CAS_LOGIN_ENTRY_URL, OAuthDiscoveryDetail, OAuthDiscoveryError, OAuthFlow,
@@ -28,53 +27,17 @@ use crate::oauth_flow::{
 
 pub const TOKEN_EXCHANGE_URL: &str =
     "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token";
+pub const AUTH_USER_AGENT: &str = concat!("swu-checkin/", env!("CARGO_PKG_VERSION"));
 pub const MAX_CAPTCHA_BYTES: usize = 1024 * 1024;
 pub const MAX_AUTH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 const CREDENTIAL_REJECTION_MARKERS: &[&str] =
     &["用户名或密码", "账号或密码", "用户名密码错误", "密码错误"];
-const CAPTCHA_REJECTION_MARKERS: &[&str] = &["验证码错误", "验证码不正确", "validateCode"];
-const DEBUG_DIAG_MARKERS: &[&str] = &[
-    "验证失败",
-    "动态口令",
-    "验证码",
-    "用户名或密码",
-    "密码错误",
-    "无效密码",
-    "账号",
-    "锁定",
-    "冻结",
-    "超时",
-    "过期",
-    "失效",
-    "身份",
-    "请选择",
-    "identityDefault",
-    "defaultCodes",
-    "安全",
-    "风险",
-    "异常",
-    "非法",
-    "短信",
-    "手机",
-    "邮箱",
-    "绑定",
-    "修改密码",
-    "弱密码",
-    "首次登录",
-    "重新登录",
-    "返回至登录页面",
-    "Cookie",
-    "Session",
-    "AMAuthCookie",
-    "location.href",
-    "window.location",
-    "error",
-    "Error",
-    "failed",
-    "Failure",
-    "Forbidden",
-    "Blocked",
+const CAPTCHA_REJECTION_MARKERS: &[&str] = &[
+    "验证码错误",
+    "验证码不正确",
+    "动态口令验证失败",
+    "validateCode",
 ];
 
 fn debug_auth_enabled() -> bool {
@@ -84,117 +47,6 @@ fn debug_auth_enabled() -> bool {
 fn debug_auth_log(message: &str) {
     if debug_auth_enabled() {
         eprintln!("[DEBUG] {message}");
-    }
-}
-
-fn sanitize_html_ident(raw: &str) -> &str {
-    if !raw.is_empty()
-        && raw.len() <= 64
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-    {
-        raw
-    } else {
-        "<non-ident>"
-    }
-}
-
-fn is_cjk_or_zh_punct(ch: char) -> bool {
-    ('\u{4E00}'..='\u{9FFF}').contains(&ch) || "。，！？：；（）【】、".contains(ch)
-}
-
-fn push_ascii_word(out: &mut String, buf: &mut String, max_chars: usize) {
-    if (2..=24).contains(&buf.len()) && out.chars().count() + buf.len() <= max_chars {
-        out.push_str(buf);
-    }
-    buf.clear();
-}
-
-fn extract_safe_ui_text(text: &str, max_chars: usize) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut total_chars = 0usize;
-
-    for token in text.split_whitespace() {
-        let allow_ascii_words = !token
-            .chars()
-            .any(|c| c.is_ascii() && !c.is_ascii_alphabetic());
-        let mut piece = String::new();
-        let mut ascii_buf = String::new();
-        let remaining = max_chars.saturating_sub(total_chars);
-
-        for ch in token.chars() {
-            if is_cjk_or_zh_punct(ch) {
-                push_ascii_word(&mut piece, &mut ascii_buf, remaining);
-                if piece.chars().count() < remaining {
-                    piece.push(ch);
-                }
-            } else if allow_ascii_words && ch.is_ascii_alphabetic() {
-                ascii_buf.push(ch);
-            } else {
-                push_ascii_word(&mut piece, &mut ascii_buf, remaining);
-            }
-        }
-        push_ascii_word(&mut piece, &mut ascii_buf, remaining);
-
-        if !piece.is_empty() {
-            total_chars += piece.chars().count() + usize::from(!parts.is_empty());
-            parts.push(piece);
-            if total_chars >= max_chars {
-                break;
-            }
-        }
-    }
-
-    parts.join(" ")
-}
-
-fn describe_unexpected_auth_page(html: &str) -> String {
-    let dom = HtmlDocument::parse_document(html);
-    let form_names: Vec<&str> = dom
-        .elements()
-        .filter(|el| el.tag_name() == "form")
-        .filter_map(|el| el.attr("name").map(sanitize_html_ident))
-        .take(8)
-        .collect();
-    let input_keys: Vec<String> = dom
-        .elements()
-        .filter(|el| el.tag_name() == "input")
-        .filter_map(|el| {
-            let name = el.attr("name").map(sanitize_html_ident);
-            let id = el.attr("id").map(sanitize_html_ident);
-            match (name, id) {
-                (Some(n), Some(i)) if n != i => Some(format!("{n}#{i}")),
-                (Some(n), _) => Some(n.to_owned()),
-                (None, Some(i)) => Some(format!("#{i}")),
-                (None, None) => None,
-            }
-        })
-        .take(24)
-        .collect();
-    let markers: Vec<&str> = DEBUG_DIAG_MARKERS
-        .iter()
-        .copied()
-        .filter(|marker| html.contains(marker))
-        .collect();
-    let headings: Vec<String> = dom
-        .elements()
-        .filter(|el| matches!(el.tag_name(), "h1" | "h2" | "h3" | "p" | "title"))
-        .map(|el| extract_safe_ui_text(&el.text(), 80))
-        .filter(|text| !text.is_empty())
-        .take(8)
-        .collect();
-    format!("forms={form_names:?} inputs={input_keys:?} markers={markers:?} ui_text={headings:?}")
-}
-
-fn describe_redirect_target(base_url: &str, status: u16, location: Option<&str>) -> String {
-    let Some(location) = location else {
-        return "none".to_owned();
-    };
-    let joined = Url::parse(base_url).and_then(|base| base.join(location));
-    match joined {
-        Ok(url) => describe_auth_response(status, url.as_str()),
-        Err(_) => "invalid".to_owned(),
     }
 }
 
@@ -621,15 +473,19 @@ pub struct ReqwestAuthSession {
     cookies: SessionCookieJar,
 }
 
+fn configure_auth_client_builder(builder: ClientBuilder, timeout: Duration) -> ClientBuilder {
+    builder
+        .user_agent(AUTH_USER_AGENT)
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 impl ReqwestAuthSession {
     pub fn new(timeout: Duration) -> Result<Self, AuthError> {
         if timeout.is_zero() {
             return Err(AuthError::from(AuthFailureReason::NetworkError));
         }
-        let client = Client::builder()
-            .https_only(true)
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
+        let client = configure_auth_client_builder(Client::builder().https_only(true), timeout)
             .build()
             .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
         Ok(Self {
@@ -647,47 +503,23 @@ impl AuthHttpSession for ReqwestAuthSession {
             "POST" => self.client.post(parsed_url.clone()),
             _ => return Err(AuthSessionError::Network),
         };
-        let mut sent_cookie_names: Vec<String> = Vec::new();
-        let mut sent_cookie_lens: Vec<usize> = Vec::new();
         if let Some(cookie_value) = self.cookies.cookie_header(&parsed_url)
             && let Ok(mut hv) = HeaderValue::from_str(&cookie_value)
         {
-            for pair in cookie_value.split(';') {
-                if let Some((name, val)) = pair.trim().split_once('=') {
-                    let trimmed = name.trim();
-                    if !trimmed.is_empty() {
-                        sent_cookie_names.push(trimmed.to_owned());
-                        sent_cookie_lens.push(val.trim().len());
-                    }
-                }
-            }
             hv.set_sensitive(true);
             builder = builder.header(COOKIE, hv);
         }
-        let sent_cookies = sent_cookie_names.len();
         if let Some(form) = &request.form {
             builder = builder.form(form);
         }
         let response = builder.send().map_err(|_| AuthSessionError::Network)?;
         let status = response.status().as_u16();
         let response_url = response.url().as_str().to_owned();
-        let mut set_cookies = 0usize;
-        let mut set_cookie_names: Vec<String> = Vec::new();
-        let mut set_cookie_lens: Vec<usize> = Vec::new();
         for header in response.headers().get_all(SET_COOKIE) {
             if let Ok(raw) = header.to_str() {
-                set_cookies += 1;
-                if let Some((name, val)) = raw.split(';').next().unwrap_or("").split_once('=') {
-                    let trimmed = name.trim();
-                    if !trimmed.is_empty() {
-                        set_cookie_names.push(trimmed.to_owned());
-                        set_cookie_lens.push(val.trim().len());
-                    }
-                }
                 self.cookies.store_from_header(response.url(), raw);
             }
         }
-        let has_content_encoding = response.headers().contains_key(CONTENT_ENCODING);
         let location = response
             .headers()
             .get(LOCATION)
@@ -706,22 +538,6 @@ impl AuthHttpSession for ReqwestAuthSession {
             .map_err(|_| AuthSessionError::Network)?;
         if body.len() > request.max_bytes {
             return Err(AuthSessionError::ResponseTooLarge);
-        }
-        if debug_auth_enabled() {
-            eprintln!(
-                "[DEBUG] auth_http method={} {} sent_cookies={} sent_names={:?} sent_lens={:?} set_cookies={} set_names={:?} set_lens={:?} body_bytes={} ce={} loc={}",
-                request.method,
-                describe_auth_response(status, &response_url),
-                sent_cookies,
-                sent_cookie_names,
-                sent_cookie_lens,
-                set_cookies,
-                set_cookie_names,
-                set_cookie_lens,
-                body.len(),
-                has_content_encoding,
-                describe_redirect_target(&response_url, status, location.as_deref())
-            );
         }
         Ok(AuthHttpResponse {
             url: response_url,
@@ -1013,23 +829,9 @@ pub fn authenticate_token_with_session(
     let mut final_login_response: Option<AuthHttpResponse> = None;
     for attempt in 1..=max_login_attempts {
         let code = solve_captcha(session, &flow.captcha_url, captcha, &mut sleep)?;
-        debug_auth_log(&format!(
-            "验证码已识别 (attempt={attempt}, len={})",
-            code.len()
-        ));
+        debug_auth_log("验证码已识别");
         let form_data =
             build_login_form_data(&flow, &encrypted_username, &encrypted_password, &code);
-        debug_auth_log(&format!(
-            "login_form_lens id1={} id2={} goto={} sun={} random={} captcha_len={}",
-            encrypted_username.len(),
-            encrypted_password.len(),
-            flow.goto_value().len(),
-            flow.hidden_fields
-                .get("SunQueryParamsString")
-                .map_or(0, String::len),
-            flow.code_random.len(),
-            code.len()
-        ));
         let resp = session_post(session, &flow.form_action, form_data)?;
         let resp = follow_trusted_auth_redirects(session, resp, 8)?;
         debug_auth_log(&format!(
@@ -1074,21 +876,8 @@ pub fn authenticate_token_with_session(
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
     // Step 6: Extract and transform CAS ticket.
-    let ticket_st = extract_ticket_from_url(&response.url).ok_or_else(|| {
-        if debug_auth_enabled() {
-            debug_auth_log(&format!(
-                "步骤 6 未提取到票据: {} body_bytes={}",
-                describe_auth_response(response.status, &response.url),
-                response.body.len()
-            ));
-            let body_text = String::from_utf8_lossy(&response.body);
-            debug_auth_log(&format!(
-                "步骤 6 页面摘要: {}",
-                describe_unexpected_auth_page(&body_text)
-            ));
-        }
-        AuthError::from(AuthFailureReason::TicketFailed)
-    })?;
+    let ticket_st = extract_ticket_from_url(&response.url)
+        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
     let ticket_cd = transform_ticket(&ticket_st);
 
     // Step 7a: Visit discovered CAS callback URL.
@@ -1104,14 +893,8 @@ pub fn authenticate_token_with_session(
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
     // Step 7b: Extract final token ticket.
-    let token_st = extract_ticket_from_url(&response.url).ok_or_else(|| {
-        debug_auth_log(&format!(
-            "步骤 7b 未提取到票据: {} body_bytes={}",
-            describe_auth_response(response.status, &response.url),
-            response.body.len()
-        ));
-        AuthError::from(AuthFailureReason::TicketFailed)
-    })?;
+    let token_st = extract_ticket_from_url(&response.url)
+        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
 
     // Step 7c: Exchange ticket for fighter-auth-token.
     let query = url::form_urlencoded::Serializer::new(String::new())
@@ -1236,75 +1019,10 @@ mod tests {
     }
 
     #[test]
-    fn describe_redirect_target_redacts_secrets_across_relative_and_absolute_urls() {
+    fn validate_login_result_text_classifies_live_idm_dynamic_captcha_failure() {
         assert_eq!(
-            describe_redirect_target("https://idm.swu.edu.cn/am/UI/Login", 302, None),
-            "none"
-        );
-        assert_eq!(
-            describe_redirect_target(
-                "https://of.swu.edu.cn/cas/login",
-                302,
-                Some("/&ticket=SECRET-TICKET-VALUE")
-            ),
-            "status=302 host=of.swu.edu.cn path=/<ticket-landing>"
-        );
-        assert_eq!(
-            describe_redirect_target(
-                "https://idm.swu.edu.cn/am/UI/Login",
-                302,
-                Some(
-                    "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=SECRET-ST-123&token=SECRET-TOK"
-                )
-            ),
-            "status=302 host=uaaap.swu.edu.cn path=/cas/oauth2.0/callbackAuthorize"
-        );
-        assert_eq!(
-            describe_redirect_target(
-                "not-a-valid-base",
-                302,
-                Some("/cas/login?ticket=SECRET-TICKET")
-            ),
-            "invalid"
-        );
-    }
-
-    #[test]
-    fn describe_unexpected_auth_page_summarizes_structure_without_leaking_values() {
-        let html = r#"
-            <html><body>
-                <h3>处理 AuthModule 时出错 SECRET12345 user@example.com SECRET_TOKEN</h3>
-                <p>SECRET_USER_PII_DO_NOT_LEAK 验证失败，请检查安全风险</p>
-                <form name="Login" action="/am/UI/Login">
-                    <input type="hidden" name="IDToken1" value="SECRET_VALUE_12345">
-                    <input type="hidden" id="challengeId" value="SECRET_CHALLENGE_TOKEN">
-                    <input type="text" name="bad ident space" value="SECRET_BAD_IDENT">
-                </form>
-            </body></html>
-        "#;
-        let summary = describe_unexpected_auth_page(html);
-        assert!(summary.contains(r#"forms=["Login"]"#), "summary={summary}");
-        assert!(
-            summary.contains(r#""IDToken1""#)
-                && summary.contains(r##""#challengeId""##)
-                && summary.contains(r#""<non-ident>""#),
-            "summary={summary}"
-        );
-        assert!(
-            summary.contains("验证失败") && summary.contains("安全") && summary.contains("风险"),
-            "summary={summary}"
-        );
-        assert!(
-            summary.contains("处理 AuthModule 时出错"),
-            "summary={summary}"
-        );
-        assert!(
-            !summary.contains("SECRET")
-                && !summary.contains("12345")
-                && !summary.contains("user")
-                && !summary.contains("example")
-                && !summary.contains("TOKEN"),
-            "summary leaked value: {summary}"
+            validate_login_result_text("<h3>验证失败。动态口令验证失败。</h3>"),
+            Err(AuthError::from(AuthFailureReason::CaptchaFailed))
         );
     }
 
@@ -1401,12 +1119,10 @@ mod tests {
         form.insert("gx_charset".to_owned(), "UTF-8".to_owned());
         form.insert("validateCode".to_owned(), "1234".to_owned());
 
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
+        let client =
+            configure_auth_client_builder(Client::builder().no_proxy(), Duration::from_secs(5))
+                .build()
+                .unwrap();
         let resp = client
             .post(format!("http://{addr}/am/UI/Login"))
             .header(
@@ -1426,6 +1142,10 @@ mod tests {
         let lower_head = head.to_ascii_lowercase();
         assert!(!lower_head.contains("transfer-encoding:"));
         assert!(!lower_head.contains("expect:"));
+        assert!(lower_head.contains(&format!(
+            "user-agent: {}",
+            AUTH_USER_AGENT.to_ascii_lowercase()
+        )));
         assert!(lower_head.contains("content-type: application/x-www-form-urlencoded"));
         assert_eq!(
             body,

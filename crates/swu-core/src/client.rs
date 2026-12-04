@@ -195,6 +195,7 @@ impl HttpSwuClient {
         headers.insert("fighter-auth-token", token);
         let http = builder
             .default_headers(headers)
+            .user_agent(concat!("swu-checkin/", env!("CARGO_PKG_VERSION")))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()
