@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "package": "ddddocr",
+  "version": "1.6.1",
+  "license": "MIT",
+  "wheel": {
+    "filename": "ddddocr-1.6.1-py3-none-any.whl",
+    "source": "https://files.pythonhosted.org/packages/0e/48/cbaed3981b8d8d51141b9b4779b811f4728e65d952a1e3e2e5e929539183/ddddocr-1.6.1-py3-none-any.whl",
+    "bytes": 75983593,
+    "sha256": "c7c70f4ae2d0335440ae8b272eea48c9f6888ecef46785fe2311f0c97a133935"
+  },
+  "assets": {
+    "common_old.onnx": {
+      "wheel_path": "ddddocr/common_old.onnx",
+      "bytes": 13606051,
+      "sha256": "b8f2ad9cbc1f2e3922a6cb9459e30824e7e2467f3fb4fd61420640e34ea0bf68"
+    },
+    "charset.json": {
+      "wheel_path": "ddddocr/charsets.py",
+      "symbol": "CHARSET_OLD",
+      "entries": 8210,
+      "bytes": 57250,
+      "sha256": "25161311e636d3a678fc29610287432d4fa9e5048183ed7087701d69d44e3190"
+    },
+    "LICENSE": {
+      "wheel_path": "ddddocr-1.6.1.dist-info/licenses/LICENSE",
+      "bytes": 1098,
+      "sha256": "6517f9f8ea3088e78633d768cff8b3a6e1e977365d22a5854f8aadd52d6f2bb4"
+    }
+  }
+}

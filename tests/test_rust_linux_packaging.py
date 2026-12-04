@@ -66,6 +66,8 @@ def test_build_rust_script_structure_checks_glibc_rpath_ort_and_budgets():
     for required in (
         "--no-ocr",
         "--with-ocr",
+        "--ocr-dir",
+        "--ocr-license",
         "x86_64",
         "aarch64",
         "x86_64-unknown-linux-gnu.2.28",
@@ -73,7 +75,16 @@ def test_build_rust_script_structure_checks_glibc_rpath_ort_and_budgets():
         "cargo zigbuild",
         "$ORIGIN/../lib",
         "packaging/rust/ort-manifest.json",
+        "packaging/rust/ocr-manifest.json",
+        "packaging/rust/licenses",
+        "SOURCES.json",
         "libonnxruntime.so",
+        "OrtGetApiBase",
+        "Microsoft.ML.OnnxRuntime",
+        "ddddocr",
+        "common_old.onnx",
+        "charset.json",
+        "ocr-manifest.json",
         "readelf",
         "BUILD-INFO.json",
         "LICENSE-INVENTORY.json",
@@ -92,10 +103,20 @@ def test_rust_cli_packaging_workflow_covers_both_linux_arches_and_ocr_template()
     raw = RUST_CLI_WORKFLOW.read_text(encoding="utf-8")
 
     assert "fail-fast: false" in raw
+    assert "workflow_call:" in raw
+    assert "include_ocr:" in raw
+    assert "default: true" in raw
+    assert "crates/swu-ocr/**" in raw
+    assert "scripts/rust/prepare_ocr_assets.py" in raw
     assert "arch: x86_64, triple: x86_64-unknown-linux-gnu" in raw
     assert "arch: aarch64, triple: aarch64-unknown-linux-gnu" in raw
     assert "scripts/linux/build-rust.sh --no-ocr" in raw
     assert "scripts/linux/build-rust.sh --with-ocr" in raw
+    assert "--ocr-dir" in raw
+    assert "--ocr-license" in raw
+    assert "inputs.include_ocr != false" in raw
+    assert "rust-cli-linux-${{ matrix.arch }}-no-ocr" in raw
+    assert "rust-cli-linux-${{ matrix.arch }}-with-ocr" in raw
     assert "sha256sum -c SHA256SUMS.txt" in raw
 
 

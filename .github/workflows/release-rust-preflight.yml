@@ -1,0 +1,124 @@
+name: Rust release preflight
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/release/stage_rust_assets.py"
+      - "scripts/rust/**"
+      - "packaging/rust/**"
+      - ".github/workflows/release-rust-preflight.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-preflight-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux-cli:
+    uses: ./.github/workflows/rust-cli.yml
+    with:
+      ref: ${{ github.sha }}
+      include_ocr: true
+    permissions:
+      contents: read
+
+  windows-rust:
+    uses: ./.github/workflows/windows-desktop-rust.yml
+    with:
+      ref: ${{ github.sha }}
+    permissions:
+      contents: read
+
+  macos-rust:
+    uses: ./.github/workflows/macos-desktop-rust.yml
+    with:
+      ref: ${{ github.sha }}
+    permissions:
+      contents: read
+
+  stage-rust-assets:
+    name: stage-rust-assets
+    needs: [linux-cli, windows-rust, macos-rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out exact source for independent staging
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download Linux x86_64 no-OCR package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rust-cli-linux-x86_64-no-ocr
+          path: incoming/linux-x64-no-ocr
+
+      - name: Download Linux aarch64 no-OCR package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rust-cli-linux-aarch64-no-ocr
+          path: incoming/linux-arm64-no-ocr
+
+      - name: Download Linux x86_64 with-OCR package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rust-cli-linux-x86_64-with-ocr
+          path: incoming/linux-x64-with-ocr
+
+      - name: Download Linux aarch64 with-OCR package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rust-cli-linux-aarch64-with-ocr
+          path: incoming/linux-arm64-with-ocr
+
+      - name: Download Windows portable and installer packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: swu-checkin-rust-windows-*-${{ github.sha }}
+          merge-multiple: true
+          path: incoming/windows
+
+      - name: Download macOS arm64 preview and CLI packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: swu-checkin-rust-macos-arm64-${{ github.sha }}
+          path: incoming/macos-arm64
+
+      - name: Download macOS x86_64 preview and CLI packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: swu-checkin-rust-macos-x86_64-${{ github.sha }}
+          path: incoming/macos-x86_64
+
+      - name: Verify and stage all Rust release preflight packages
+        run: |
+          RUST_VERSION="$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("Cargo.toml").read_text("utf-8"))["workspace"]["package"]["version"])')"
+          python3 scripts/release/stage_rust_assets.py \
+            --linux-x64-no-ocr incoming/linux-x64-no-ocr \
+            --linux-arm64-no-ocr incoming/linux-arm64-no-ocr \
+            --linux-x64-with-ocr incoming/linux-x64-with-ocr \
+            --linux-arm64-with-ocr incoming/linux-arm64-with-ocr \
+            --windows-dir incoming/windows \
+            --macos-arm64-dir incoming/macos-arm64 \
+            --macos-x86-64-dir incoming/macos-x86_64 \
+            --version "$RUST_VERSION" \
+            --commit "$GITHUB_SHA" \
+            --output rust-staged
+          (cd rust-staged && sha256sum -c SHA256SUMS.txt)
+
+      - name: Upload staged Rust release preflight bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rust-release-staged-${{ github.sha }}
+          path: rust-staged/
+          if-no-files-found: error
+          retention-days: 14

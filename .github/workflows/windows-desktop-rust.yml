@@ -18,7 +18,9 @@ on:
       - scripts/windows/build-rust.ps1
       - packaging/windows/swu-checkin-rust.iss
       - packaging/rust/ort-manifest.json
+      - packaging/rust/ocr-manifest.json
       - packaging/rust/licenses/**
+      - scripts/rust/prepare_ocr_assets.py
       - .github/workflows/windows-desktop-rust.yml
 
 permissions:
@@ -68,8 +70,13 @@ jobs:
           cargo fetch --locked
           cargo test --offline --locked -p swu-desktop
 
+      - name: Prepare verified OCR model assets
+        run: |
+          python scripts/rust/prepare_ocr_assets.py --out-dir (Join-Path $env:RUNNER_TEMP 'swu-ocr-assets') --license-out (Join-Path $env:RUNNER_TEMP 'swu-ocr-license\LICENSE') --cache-dir (Join-Path $env:RUNNER_TEMP 'swu-ocr-cache')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare verified OCR model assets.' }
+
       - name: Build Rust desktop app, CLI, ORT bundle, and installer
-        run: ./scripts/windows/build-rust.ps1 -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup\ISCC.exe')
+        run: ./scripts/windows/build-rust.ps1 -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup\ISCC.exe') -OcrDir (Join-Path $env:RUNNER_TEMP 'swu-ocr-assets') -OcrLicenseFile (Join-Path $env:RUNNER_TEMP 'swu-ocr-license\LICENSE') -RequireOcr
 
       - name: Smoke test extracted Portable ZIP in isolated profile
         run: |
@@ -80,10 +87,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path $Extract, $LocalData | Out-Null
           try {
             Expand-Archive -LiteralPath $Zip -DestinationPath $Extract
-            $App = Join-Path $Extract 'SWUCheckin\SWUCheckin.exe'
-            $Cli = Join-Path $Extract 'SWUCheckin\swu-checkin.exe'
-            if (@(Get-ChildItem -LiteralPath (Join-Path $Extract 'SWUCheckin') -Recurse -Filter 'onnxruntime.dll').Count -ne 1) {
+            $BundleDir = Join-Path $Extract 'SWUCheckin'
+            $App = Join-Path $BundleDir 'SWUCheckin.exe'
+            $Cli = Join-Path $BundleDir 'swu-checkin.exe'
+            if (@(Get-ChildItem -LiteralPath $BundleDir -Recurse -Filter 'onnxruntime.dll').Count -ne 1) {
               throw 'Extracted Portable ZIP must contain exactly one onnxruntime.dll.'
+            }
+            foreach ($OcrRel in @('ocr\common_old.onnx', 'ocr\charset.json', 'ocr\ocr-manifest.json')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $BundleDir $OcrRel) -PathType Leaf)) {
+                throw "Extracted Portable ZIP missing $OcrRel."
+              }
+            }
+            $BuildInfo = Get-Content -LiteralPath (Join-Path $BundleDir 'BUILD-INFO.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($BuildInfo.ocr_bundled -ne $true) {
+              throw 'Extracted Portable ZIP BUILD-INFO.json must report ocr_bundled=true.'
             }
             $Psi = [Diagnostics.ProcessStartInfo]::new($App, '--self-test')
             $Psi.UseShellExecute = $false

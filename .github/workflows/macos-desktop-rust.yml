@@ -17,7 +17,9 @@ on:
       - crates/swu-ocr/**
       - scripts/macos/build-rust.sh
       - packaging/rust/ort-manifest.json
+      - packaging/rust/ocr-manifest.json
       - packaging/rust/licenses/**
+      - scripts/rust/prepare_ocr_assets.py
       - .github/workflows/macos-desktop-rust.yml
 
 permissions:
@@ -68,9 +70,24 @@ jobs:
           cargo test --offline --locked -p swu-desktop
           cargo test --offline --locked -p swu-platform
 
+      - name: Check native Keychain using one synthetic item
+        run: |
+          uv run --locked python packaging/macos/keychain_smoke.py
+          echo 'SWU_KEYCHAIN_SMOKE_PASSED=true' >> "$GITHUB_ENV"
+
+      - name: Prepare verified OCR model assets
+        run: |
+          "${{ github.workspace }}/.venv/bin/python" scripts/rust/prepare_ocr_assets.py \
+            --out-dir "$RUNNER_TEMP/swu-ocr-assets" \
+            --license-out "$RUNNER_TEMP/swu-ocr-license/LICENSE" \
+            --cache-dir "$RUNNER_TEMP/swu-ocr-cache"
+
       - name: Build native Rust .app bundle and standalone CLI
         env:
           PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SWU_OCR_ASSETS_DIR: ${{ runner.temp }}/swu-ocr-assets
+          SWU_OCR_LICENSE_FILE: ${{ runner.temp }}/swu-ocr-license/LICENSE
+          SWU_REQUIRE_OCR: "1"
         run: ./scripts/macos/build-rust.sh
 
       - name: Upload unnotarized Rust macOS preview and CLI

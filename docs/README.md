@@ -26,6 +26,8 @@
 - [v2.4.1 正式发行说明](releases/v2.4.1.md)：晚间三次调度、验证码 412 重试、安全诊断与 Android 1.1.4
 - [v2.1.1 正式发行说明](releases/v2.1.1.md)：MatchAll、Android 1.0.0、安装与升级
 - [v2.1.0 历史预发布评估](releases/release-readiness.md)：当时的候选变化、平台验证和发布待办
+- [Rust 切换与发布计划](releases/rust-cutover-plan.md)：Rust 工作区架构、预算对照、分阶段切换、回滚与治理边界
+- [Rust 跨平台验收清单](releases/rust-acceptance-checklist.md)：Linux、Windows、macOS、Android 与 Actions 灰度验收步骤
 - [开发、CI 与发布](development.md)：代码结构、离线测试、质量门禁与不同产物
 - [贡献指南](../CONTRIBUTING.md)
 

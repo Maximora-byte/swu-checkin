@@ -108,6 +108,8 @@ PY
 chmod 755 "$frameworks_dir/libonnxruntime.dylib"
 
 # Optional Stage 2 OCR models
+SWU_REQUIRE_OCR="${SWU_REQUIRE_OCR:-0}"
+SWU_OCR_LICENSE_FILE="${SWU_OCR_LICENSE_FILE:-}"
 ocr_bundled="false"
 ocr_src="${SWU_OCR_ASSETS_DIR:-}"
 if [[ -z "$ocr_src" ]]; then
@@ -118,9 +120,40 @@ if [[ -z "$ocr_src" ]]; then
     fi
   done
 fi
-if [[ -n "$ocr_src" && -d "$ocr_src" ]]; then
-  cp -R "$ocr_src" "$resources_dir/ocr"
+if [[ -n "$ocr_src" && -d "$ocr_src" && -n "$(find "$ocr_src" -mindepth 1 -maxdepth 1)" ]]; then
+  if [[ -L "$ocr_src" ]] || [[ -n "$(find "$ocr_src" -type l)" ]]; then
+    echo "Symlink is forbidden in OCR assets directory: $ocr_src" >&2
+    exit 1
+  fi
+  mkdir -p "$resources_dir/ocr"
+  cp -R "$ocr_src"/. "$resources_dir/ocr/"
+  if [[ -n "$(find "$resources_dir/ocr" -type l)" ]]; then
+    echo "Symlink is forbidden in bundled ocr/." >&2
+    exit 1
+  fi
+  for required_ocr in common_old.onnx charset.json ocr-manifest.json; do
+    req_path="$resources_dir/ocr/$required_ocr"
+    if [[ -L "$req_path" || ! -f "$req_path" || ! -s "$req_path" ]]; then
+      echo "Missing, symlinked, or empty required OCR asset: $req_path" >&2
+      exit 1
+    fi
+  done
   ocr_bundled="true"
+elif [[ "$SWU_REQUIRE_OCR" == "1" || "$SWU_REQUIRE_OCR" == "true" ]]; then
+  echo "OCR assets directory is required when SWU_REQUIRE_OCR=$SWU_REQUIRE_OCR." >&2
+  exit 1
+fi
+
+ocr_manifest="$root/packaging/rust/ocr-manifest.json"
+if [[ "$ocr_bundled" == "true" ]]; then
+  if [[ -z "$SWU_OCR_LICENSE_FILE" || -L "$SWU_OCR_LICENSE_FILE" || ! -f "$SWU_OCR_LICENSE_FILE" || ! -s "$SWU_OCR_LICENSE_FILE" ]]; then
+    echo "SWU_OCR_LICENSE_FILE must point to a non-empty regular LICENSE file when OCR is bundled." >&2
+    exit 1
+  fi
+  if [[ ! -f "$ocr_manifest" ]]; then
+    echo "Missing OCR manifest: $ocr_manifest" >&2
+    exit 1
+  fi
 fi
 
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -166,9 +199,9 @@ for bin in "$macos_dir/SWUCheckin" "$macos_dir/swu-checkin"; do
 done
 
 # Build license inventory and provenance before signing
-"$python_path" - "$root" "$info_dir" "$ort_manifest" "$ort_key" "$target" "$arch" "$version" "$rustc_ver" "$ocr_bundled" <<'PY'
+"$python_path" - "$root" "$info_dir" "$ort_manifest" "$ort_key" "$target" "$arch" "$version" "$rustc_ver" "$ocr_bundled" "$ocr_manifest" "$SWU_OCR_LICENSE_FILE" <<'PY'
 import hashlib, json, os, pathlib, platform, shutil, subprocess, sys
-root, info_dir, ort_manifest_path, ort_key, target, arch, version, rustc_ver, ocr_bundled = sys.argv[1:10]
+root, info_dir, ort_manifest_path, ort_key, target, arch, version, rustc_ver, ocr_bundled, ocr_manifest_path, ocr_license_path = sys.argv[1:12]
 root = pathlib.Path(root)
 info_dir = pathlib.Path(info_dir)
 ort_manifest = json.loads(pathlib.Path(ort_manifest_path).read_text(encoding='utf-8'))
@@ -265,6 +298,29 @@ components.append({
     'files': ort_files,
 })
 
+if ocr_bundled == 'true':
+    ocr_meta = json.loads(pathlib.Path(ocr_manifest_path).read_text(encoding='utf-8'))
+    lic_meta = ocr_meta['assets']['LICENSE']
+    lic_src = pathlib.Path(ocr_license_path)
+    if lic_src.is_symlink() or not lic_src.is_file():
+        raise RuntimeError('OCR license file missing or is a symlink')
+    lic_bytes = lic_src.read_bytes()
+    if not lic_bytes or len(lic_bytes) != lic_meta['bytes'] or sha256_bytes(lic_bytes) != lic_meta['sha256']:
+        raise RuntimeError('OCR license file size or SHA256 mismatch')
+    ocr_lic_dest = info_dir / 'licenses' / f"{ocr_meta['package']}-{ocr_meta['version']}" / 'LICENSE'
+    ocr_lic_dest.parent.mkdir(parents=True, exist_ok=True)
+    ocr_lic_dest.write_bytes(lic_bytes)
+    components.append({
+        'name': ocr_meta['package'],
+        'version': ocr_meta['version'],
+        'license': ocr_meta['license'],
+        'files': [{
+            'path': ocr_lic_dest.relative_to(info_dir).as_posix(),
+            'sha256': lic_meta['sha256'],
+            'source': f"ddddocr=={ocr_meta['version']} ({ocr_meta['wheel']['source']}): {lic_meta['wheel_path']}",
+        }],
+    })
+
 inventory = {'schema_version': 1, 'components': components, 'missing': missing}
 (info_dir / 'LICENSE-INVENTORY.json').write_text(json.dumps(inventory, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 if missing:
@@ -304,10 +360,11 @@ info = {
 PY
 
 # Verify no symlinks inside Resources/build-info before signing
-"$python_path" - "$app" "$arch" <<'PY'
+"$python_path" - "$app" "$arch" "$ocr_bundled" <<'PY'
 import json, pathlib, subprocess, sys
 app = pathlib.Path(sys.argv[1])
 arch = sys.argv[2]
+ocr_bundled = sys.argv[3]
 exe = app / 'Contents/MacOS/SWUCheckin'
 dylib = app / 'Contents/Frameworks/libonnxruntime.dylib'
 for bin_path in (exe, dylib):
@@ -318,6 +375,13 @@ resources = app / 'Contents/Resources'
 info = resources / 'build-info'
 assert not (resources / 'LICENSE').is_symlink()
 assert not info.is_symlink()
+if ocr_bundled == 'true':
+    ocr_dir = resources / 'ocr'
+    assert ocr_dir.is_dir() and not ocr_dir.is_symlink()
+    assert all(not p.is_symlink() for p in ocr_dir.rglob('*'))
+    for req in ('common_old.onnx', 'charset.json', 'ocr-manifest.json'):
+        req_path = ocr_dir / req
+        assert req_path.is_file() and not req_path.is_symlink() and req_path.stat().st_size > 0
 inv = json.loads((info / 'LICENSE-INVENTORY.json').read_text(encoding='utf-8'))
 assert inv['schema_version'] == 1 and not inv['missing']
 for comp in inv['components']:

@@ -12,6 +12,7 @@ OUTPUT_DIR="${REPO_ROOT}/dist/linux"
 ORT_NUPKG="${SWU_ORT_NUPKG:-}"
 ORT_LIB_PATH="${SWU_ORT_LIB_PATH:-}"
 OCR_DIR="${SWU_OCR_DIR:-}"
+OCR_LICENSE_PATH="${SWU_OCR_LICENSE_FILE:-}"
 
 usage() {
   cat <<'EOF'
@@ -25,6 +26,7 @@ Options:
   --ort-nupkg <PATH>    Path to pinned Microsoft.ML.OnnxRuntime NuGet package
   --ort-lib <PATH>      Path to pre-extracted libonnxruntime.so (verified against ort-manifest.json)
   --ocr-dir <PATH>      Path to OCR model/charset directory (for --with-ocr)
+  --ocr-license <PATH>  Path to verified OCR model LICENSE file (for --with-ocr)
   -h, --help            Show this help message
 EOF
 }
@@ -62,6 +64,11 @@ while [[ $# -gt 0 ]]; do
     --ocr-dir)
       [[ $# -ge 2 ]] || { echo "--ocr-dir requires a value" >&2; exit 2; }
       OCR_DIR="$2"
+      shift 2
+      ;;
+    --ocr-license)
+      [[ $# -ge 2 ]] || { echo "--ocr-license requires a value" >&2; exit 2; }
+      OCR_LICENSE_PATH="$2"
       shift 2
       ;;
     -h|--help)
@@ -204,8 +211,13 @@ done
 if [[ "$WITH_OCR" -eq 1 ]]; then
   mkdir -p "$STAGE_DIR/lib" "$STAGE_DIR/ocr"
   MANIFEST_PATH="$REPO_ROOT/packaging/rust/ort-manifest.json"
-  if [[ -z "$OCR_DIR" || ! -d "$OCR_DIR" ]]; then
-    echo "--with-ocr requires an OCR asset directory via --ocr-dir or SWU_OCR_DIR" >&2
+  OCR_MANIFEST_PATH="$REPO_ROOT/packaging/rust/ocr-manifest.json"
+  if [[ -z "$OCR_DIR" || ! -d "$OCR_DIR" || -L "$OCR_DIR" ]]; then
+    echo "--with-ocr requires a non-symlink OCR asset directory via --ocr-dir or SWU_OCR_DIR" >&2
+    exit 1
+  fi
+  if [[ -n "$(find "$OCR_DIR" -type l)" ]]; then
+    echo "Symlink is forbidden in OCR asset directory: ${OCR_DIR}" >&2
     exit 1
   fi
   if [[ -z "$(find "$OCR_DIR" -maxdepth 1 -type f -print -quit)" ]]; then
@@ -213,6 +225,25 @@ if [[ "$WITH_OCR" -eq 1 ]]; then
     exit 1
   fi
   cp -a "$OCR_DIR"/. "$STAGE_DIR/ocr/"
+  if [[ -n "$(find "$STAGE_DIR/ocr" -type l)" ]]; then
+    echo "Symlink is forbidden in staged ocr/." >&2
+    exit 1
+  fi
+  for required_ocr in common_old.onnx charset.json ocr-manifest.json; do
+    req_path="$STAGE_DIR/ocr/$required_ocr"
+    if [[ -L "$req_path" || ! -f "$req_path" || ! -s "$req_path" ]]; then
+      echo "Missing, symlinked, or empty required OCR asset: ${req_path}" >&2
+      exit 1
+    fi
+  done
+  if [[ -z "$OCR_LICENSE_PATH" || -L "$OCR_LICENSE_PATH" || ! -f "$OCR_LICENSE_PATH" || ! -s "$OCR_LICENSE_PATH" ]]; then
+    echo "--with-ocr requires a non-empty regular OCR license file via --ocr-license or SWU_OCR_LICENSE_FILE" >&2
+    exit 1
+  fi
+  if [[ ! -f "$OCR_MANIFEST_PATH" ]]; then
+    echo "Missing OCR manifest: ${OCR_MANIFEST_PATH}" >&2
+    exit 1
+  fi
 
   if [[ -n "$ORT_LIB_PATH" ]]; then
     python3 - "$MANIFEST_PATH" "$ORT_KEY" "$ORT_LIB_PATH" "$STAGE_DIR/lib/libonnxruntime.so" <<'PY'
@@ -261,11 +292,19 @@ with pkg_path.open("rb") as fh:
             raise SystemExit(f"{ort_key} libonnxruntime.so SHA-256 mismatch")
         (stage / "lib" / "libonnxruntime.so").write_bytes(raw)
         notice_dir = stage / "licenses" / f"onnxruntime-{manifest['version']}"
-        for name in zf.namelist():
-            upper = Path(name).name.upper()
-            if upper.startswith(("LICENSE", "THIRDPARTYNOTICES", "NOTICE")):
+        lic_count = 0
+        for info in zf.infolist():
+            name = info.filename
+            if name.endswith("/"):
+                continue
+            low = Path(name).name.lower()
+            if any(tok in low for tok in ("license", "thirdpartynotices", "notice")):
                 notice_dir.mkdir(parents=True, exist_ok=True)
-                (notice_dir / Path(name).name).write_bytes(zf.read(name))
+                rel = name.replace("/", "__")
+                (notice_dir / rel).write_bytes(zf.read(info))
+                lic_count += 1
+        if lic_count == 0:
+            raise SystemExit("ONNX Runtime license/notices missing from nupkg")
 PY
     if [[ -f "$STAGE_DIR/ort.nupkg" ]]; then
       rm -f -- "$STAGE_DIR/ort.nupkg"
@@ -284,7 +323,8 @@ fi
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_ABS="$(cd -- "$OUTPUT_DIR" && pwd)"
 
-python3 - "$REPO_ROOT" "$STAGE_DIR" "$OUTPUT_ABS" "$RUST_TARGET" "$ARCH" "$WITH_OCR" "$OCR_TAG" "$MAX_GLIBC" "$BUDGET_BYTES" <<'PY'
+python3 - "$REPO_ROOT" "$STAGE_DIR" "$OUTPUT_ABS" "$RUST_TARGET" "$ARCH" "$WITH_OCR" "$OCR_TAG" "$MAX_GLIBC" "$BUDGET_BYTES" "$OCR_LICENSE_PATH" <<'PY'
+import ctypes
 import gzip
 import hashlib
 import io
@@ -309,6 +349,7 @@ from pathlib import Path
     ocr_tag,
     max_glibc,
     budget_s,
+    ocr_license_path,
 ) = sys.argv[1:]
 
 repo_root = Path(repo_root_s)
@@ -317,6 +358,8 @@ output_dir = Path(output_s)
 with_ocr = with_ocr_s == "1"
 budget_bytes = int(budget_s)
 feature_args = ["--no-default-features", "--features", "ocr"] if with_ocr else ["--no-default-features"]
+rust_lic_root = repo_root / "packaging/rust/licenses"
+rust_sources = json.loads((rust_lic_root / "SOURCES.json").read_text(encoding="utf-8"))
 
 
 def cmd(*args):
@@ -373,6 +416,19 @@ for pkg in sorted(meta["packages"], key=lambda p: p["id"]):
             shutil.copyfile(doc, dst_path)
             rel_paths.append(dst_rel)
         if not rel_paths:
+            crate_key = f"{pkg['name']}=={pkg['version']}"
+            for fname in rust_sources["crates"].get(crate_key, ()):
+                entry = rust_sources["files"][fname]
+                src = rust_lic_root / fname
+                data = src.read_bytes()
+                if digest(data) != entry["sha256"]:
+                    raise RuntimeError(f"Pinned upstream Rust license SHA-256 mismatch: {fname}")
+                dst_rel = f"licenses/{pkg['name']}-{pkg['version']}/{fname}"
+                dst_path = stage / dst_rel
+                dst_path.parent.mkdir(parents=True, exist_ok=True)
+                dst_path.write_bytes(data)
+                rel_paths.append(dst_rel)
+        if not rel_paths:
             raise RuntimeError("missing upstream license text for " + pkg["name"])
     packages.append(
         {
@@ -385,6 +441,56 @@ for pkg in sorted(meta["packages"], key=lambda p: p["id"]):
 
 if len(packages) != len(linked):
     raise RuntimeError("could not resolve every runtime dependency")
+
+if with_ocr:
+    ocr_stage_dir = stage / "ocr"
+    if not ocr_stage_dir.is_dir() or ocr_stage_dir.is_symlink():
+        raise RuntimeError("staged ocr/ directory missing or is a symlink")
+    if any(p.is_symlink() for p in ocr_stage_dir.rglob("*")):
+        raise RuntimeError("symlink is forbidden inside staged ocr/")
+    for req_name in ("common_old.onnx", "charset.json", "ocr-manifest.json"):
+        req_path = ocr_stage_dir / req_name
+        if req_path.is_symlink() or not req_path.is_file() or req_path.stat().st_size == 0:
+            raise RuntimeError(f"missing, symlinked, or empty staged ocr/{req_name}")
+
+    ort_manifest = json.loads((repo_root / "packaging/rust/ort-manifest.json").read_text(encoding="utf-8"))
+    ort_lic_dir = stage / "licenses" / f"onnxruntime-{ort_manifest['version']}"
+    ort_rel_paths = [
+        p.relative_to(stage).as_posix()
+        for p in sorted(ort_lic_dir.rglob("*"))
+        if p.is_file() and not p.is_symlink()
+    ] if ort_lic_dir.is_dir() else []
+    if not ort_rel_paths:
+        raise RuntimeError("missing ONNX Runtime license/notices in staged licenses")
+    packages.append(
+        {
+            "name": "Microsoft.ML.OnnxRuntime",
+            "version": ort_manifest["version"],
+            "license": "MIT",
+            "files": {p: digest((stage / p).read_bytes()) for p in ort_rel_paths},
+        }
+    )
+
+    ocr_meta = json.loads((repo_root / "packaging/rust/ocr-manifest.json").read_text(encoding="utf-8"))
+    lic_meta = ocr_meta["assets"]["LICENSE"]
+    lic_src = Path(ocr_license_path)
+    if lic_src.is_symlink() or not lic_src.is_file():
+        raise RuntimeError("OCR license file missing or is a symlink")
+    lic_bytes = lic_src.read_bytes()
+    if not lic_bytes or len(lic_bytes) != lic_meta["bytes"] or digest(lic_bytes) != lic_meta["sha256"]:
+        raise RuntimeError("OCR license file size or SHA-256 mismatch")
+    ddddocr_rel = f"licenses/{ocr_meta['package']}-{ocr_meta['version']}/LICENSE"
+    ddddocr_dst = stage / ddddocr_rel
+    ddddocr_dst.parent.mkdir(parents=True, exist_ok=True)
+    ddddocr_dst.write_bytes(lic_bytes)
+    packages.append(
+        {
+            "name": ocr_meta["package"],
+            "version": ocr_meta["version"],
+            "license": ocr_meta["license"],
+            "files": {ddddocr_rel: lic_meta["sha256"]},
+        }
+    )
 
 (stage / "LICENSE-INVENTORY.json").write_bytes(encoded(packages))
 
@@ -479,6 +585,22 @@ if (host_arch == arch) or (host_arch == "amd64" and arch == "x86_64") or (host_a
         )
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         peak_rss_kb = int(usage.ru_maxrss)
+        if with_ocr:
+            ort_so = verify_path / "lib" / "libonnxruntime.so"
+            if ort_so.is_symlink() or not ort_so.is_file():
+                raise RuntimeError("Missing or symlinked lib/libonnxruntime.so in extracted archive")
+            for ocr_name in ("common_old.onnx", "charset.json", "ocr-manifest.json"):
+                ocr_file = verify_path / "ocr" / ocr_name
+                if ocr_file.is_symlink() or not ocr_file.is_file() or ocr_file.stat().st_size == 0:
+                    raise RuntimeError(f"Missing, symlinked, or empty ocr/{ocr_name} in extracted archive")
+            t_ocr = time.perf_counter()
+            ort_lib = ctypes.CDLL(str(ort_so))
+            ort_get_api_base = ort_lib.OrtGetApiBase
+            ort_get_api_base.argtypes = []
+            ort_get_api_base.restype = ctypes.c_void_p
+            if not ort_get_api_base():
+                raise RuntimeError("libonnxruntime.so OrtGetApiBase returned null")
+            first_ocr_ms = round((time.perf_counter() - t_ocr) * 1000, 2)
 
 metrics = {
     "arch": arch,

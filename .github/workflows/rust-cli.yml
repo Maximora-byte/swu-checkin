@@ -4,9 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       include_ocr:
-        description: "同时构建含 OCR 模板（需阶段 2 在 swu-cli 中启用 ocr feature 并提供模型目录）"
+        description: "同时构建含 OCR 发行包（默认开启）"
         required: false
-        default: false
+        default: true
+        type: boolean
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact commit to build and verify
+        required: true
+        type: string
+      include_ocr:
+        description: Build OCR-enabled Linux CLI package
+        required: false
+        default: true
         type: boolean
   pull_request:
     paths:
@@ -14,7 +25,9 @@ on:
       - "crates/swu-core/**"
       - "crates/swu-platform/**"
       - "crates/swu-notify/**"
+      - "crates/swu-ocr/**"
       - "scripts/linux/build-rust.sh"
+      - "scripts/rust/prepare_ocr_assets.py"
       - "deploy/systemd-rust/**"
       - "packaging/rust/**"
       - ".github/workflows/rust-cli.yml"
@@ -35,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Prepare locked Rust toolchain
@@ -49,6 +62,15 @@ jobs:
           ln -sf "$("$RUNNER_TEMP/pack-tools/bin/python" -c 'import pathlib,ziglang; print(pathlib.Path(ziglang.__file__).parent/"zig")')" "$RUNNER_TEMP/pack-tools/bin/zig"
           echo "$RUNNER_TEMP/pack-tools/bin" >> "$GITHUB_PATH"
 
+      - name: Prepare verified OCR model assets
+        if: ${{ inputs.include_ocr != false }}
+        shell: bash
+        run: |
+          python3 scripts/rust/prepare_ocr_assets.py \
+            --out-dir "$RUNNER_TEMP/swu-ocr-assets" \
+            --license-out "$RUNNER_TEMP/swu-ocr-license/LICENSE" \
+            --cache-dir "$RUNNER_TEMP/swu-ocr-cache"
+
       - name: Build and verify zero-OCR Linux package
         env:
           RUSTUP_TOOLCHAIN: 1.89.0
@@ -57,11 +79,12 @@ jobs:
           (cd dist/linux && sha256sum -c SHA256SUMS.txt)
 
       - name: Build and verify OCR-enabled Linux package (Stage 2 template)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_ocr }}
+        if: ${{ inputs.include_ocr != false }}
         env:
           RUSTUP_TOOLCHAIN: 1.89.0
         run: |
-          bash scripts/linux/build-rust.sh --with-ocr --arch "${{ matrix.arch }}" --output dist/linux-ocr
+          bash scripts/linux/build-rust.sh --with-ocr --arch "${{ matrix.arch }}" --output dist/linux-ocr \
+            --ocr-dir "$RUNNER_TEMP/swu-ocr-assets" --ocr-license "$RUNNER_TEMP/swu-ocr-license/LICENSE"
           (cd dist/linux-ocr && sha256sum -c SHA256SUMS.txt)
 
       - name: Upload zero-OCR Linux package artifact
@@ -72,7 +95,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload OCR-enabled Linux package artifact
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_ocr }}
+        if: ${{ inputs.include_ocr != false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rust-cli-linux-${{ matrix.arch }}-with-ocr

@@ -4,6 +4,7 @@ param(
     [string]$Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     [string]$OrtPackage = '',
     [string]$OcrDir = '',
+    [string]$OcrLicenseFile = '',
     [switch]$RequireOcr,
     [switch]$SkipInstaller
 )
@@ -155,7 +156,7 @@ with zipfile.ZipFile(nupkg) as zf:
 
     # Optional Stage 2 OCR model directory verification
     $ResolvedOcrDir = $OcrDir
-    if ([string]::IsNullOrWhiteSpace($ResolvedOcrDir) -and $env:SWU_OCR_ASSETS_DIR) {
+    if ([string]::IsNullOrWhiteSpace($ResolvedOcrDir) -and -not [string]::IsNullOrWhiteSpace($env:SWU_OCR_ASSETS_DIR)) {
         $ResolvedOcrDir = $env:SWU_OCR_ASSETS_DIR
     }
     if ([string]::IsNullOrWhiteSpace($ResolvedOcrDir)) {
@@ -167,17 +168,76 @@ with zipfile.ZipFile(nupkg) as zf:
         }
     }
     $OcrBundled = $false
-    if (-not [string]::IsNullOrWhiteSpace($ResolvedOcrDir) -and (Test-Path -LiteralPath $ResolvedOcrDir -PathType Container)) {
+    $OcrManifestPath = Join-Path $Root 'packaging\rust\ocr-manifest.json'
+    $ResolvedOcrLicense = ''
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedOcrDir)) {
+        if (-not (Test-Path -LiteralPath $ResolvedOcrDir -PathType Container)) {
+            throw "OCR assets directory not found: $ResolvedOcrDir"
+        }
+        $SrcOcrItem = Get-Item -LiteralPath $ResolvedOcrDir -Force
+        if (($SrcOcrItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Symlink/reparse point is forbidden for OCR source directory.'
+        }
+        foreach ($SrcEntry in @(Get-ChildItem -LiteralPath $ResolvedOcrDir -Recurse -Force)) {
+            if (($SrcEntry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Symlink/reparse point is forbidden in OCR source directory: $($SrcEntry.Name)"
+            }
+        }
         $TargetOcr = Join-Path $Bundle 'ocr'
+        if (Test-Path -LiteralPath $TargetOcr) {
+            Remove-Item -LiteralPath $TargetOcr -Recurse -Force
+        }
         Copy-Item -LiteralPath $ResolvedOcrDir -Destination $TargetOcr -Recurse -Force
-        $OcrFiles = @(Get-ChildItem -LiteralPath $TargetOcr -Recurse -Force -File)
+        $OcrEntries = @(Get-ChildItem -LiteralPath $TargetOcr -Recurse -Force)
+        $OcrFiles = @($OcrEntries | Where-Object { -not $_.PSIsContainer })
         if ($OcrFiles.Count -eq 0) { throw 'OCR directory is empty.' }
-        foreach ($F in $OcrFiles) {
-            if (($F.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        foreach ($Entry in $OcrEntries) {
+            if (($Entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
                 throw 'Symlink/reparse point is forbidden in ocr/.'
             }
+        }
+        foreach ($F in $OcrFiles) {
             if ($F.Length -eq 0) { throw "Empty OCR asset: $($F.Name)" }
         }
+        foreach ($RequiredOcrFile in @('common_old.onnx', 'charset.json', 'ocr-manifest.json')) {
+            $RequiredOcrPath = Join-Path $TargetOcr $RequiredOcrFile
+            if (-not (Test-Path -LiteralPath $RequiredOcrPath -PathType Leaf)) {
+                throw "Missing required OCR asset in ocr/: $RequiredOcrFile"
+            }
+            $RequiredOcrItem = Get-Item -LiteralPath $RequiredOcrPath -Force
+            if (($RequiredOcrItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Symlink/reparse point is forbidden in ocr/: $RequiredOcrFile"
+            }
+            if ($RequiredOcrItem.Length -eq 0) {
+                throw "Empty required OCR asset in ocr/: $RequiredOcrFile"
+            }
+        }
+
+        if (-not (Test-Path -LiteralPath $OcrManifestPath -PathType Leaf)) {
+            throw "Missing OCR manifest: $OcrManifestPath"
+        }
+        $ResolvedOcrLicense = $OcrLicenseFile
+        if ([string]::IsNullOrWhiteSpace($ResolvedOcrLicense) -and -not [string]::IsNullOrWhiteSpace($env:SWU_OCR_LICENSE_FILE)) {
+            $ResolvedOcrLicense = $env:SWU_OCR_LICENSE_FILE
+        }
+        if ([string]::IsNullOrWhiteSpace($ResolvedOcrLicense) -or -not (Test-Path -LiteralPath $ResolvedOcrLicense -PathType Leaf)) {
+            throw 'OCR license file is required when OCR assets are bundled (pass -OcrLicenseFile or set SWU_OCR_LICENSE_FILE).'
+        }
+        $OcrLicItem = Get-Item -LiteralPath $ResolvedOcrLicense -Force
+        if (($OcrLicItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Symlink/reparse point is forbidden for OCR license file.'
+        }
+        if ($OcrLicItem.Length -eq 0) {
+            throw 'OCR license file is empty.'
+        }
+        $OcrManifest = Get-Content -LiteralPath $OcrManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ExpectedOcrLicSha = [string]$OcrManifest.assets.LICENSE.sha256
+        if ([string]::IsNullOrWhiteSpace($ExpectedOcrLicSha) -or (Get-Sha256Lower $ResolvedOcrLicense) -ne $ExpectedOcrLicSha.ToLowerInvariant()) {
+            throw 'OCR license file SHA256 mismatch against packaging/rust/ocr-manifest.json.'
+        }
+        $OcrLicDestDir = Join-Path $BuildInfoDir "licenses\$($OcrManifest.package)-$($OcrManifest.version)"
+        New-Item -ItemType Directory -Force -Path $OcrLicDestDir | Out-Null
+        Copy-Item -LiteralPath $ResolvedOcrLicense -Destination (Join-Path $OcrLicDestDir 'LICENSE') -Force
         $OcrBundled = $true
     }
     elseif ($RequireOcr) {
@@ -187,7 +247,7 @@ with zipfile.ZipFile(nupkg) as zf:
     # Collect Rust crate license inventory + provenance
     $MetaPy = @'
 import hashlib, json, pathlib, platform, shutil, subprocess, sys
-root, build_info, ort_manifest_path, target, version, rustc_ver, ocr_bundled_str = sys.argv[1:8]
+root, build_info, ort_manifest_path, target, version, rustc_ver, ocr_bundled_str, ocr_manifest_path, ocr_license_path = sys.argv[1:10]
 root = pathlib.Path(root)
 build_info = pathlib.Path(build_info)
 ort_manifest = json.loads(pathlib.Path(ort_manifest_path).read_text(encoding='utf-8'))
@@ -285,6 +345,29 @@ components.append({
     'files': ort_files,
 })
 
+if ocr_bundled_str == 'true':
+    ocr_meta = json.loads(pathlib.Path(ocr_manifest_path).read_text(encoding='utf-8'))
+    lic_meta = ocr_meta['assets']['LICENSE']
+    lic_src = pathlib.Path(ocr_license_path)
+    if lic_src.is_symlink() or not lic_src.is_file():
+        raise RuntimeError('OCR license file missing or is a symlink')
+    lic_bytes = lic_src.read_bytes()
+    if not lic_bytes or len(lic_bytes) != lic_meta['bytes'] or sha256_bytes(lic_bytes) != lic_meta['sha256']:
+        raise RuntimeError('OCR license file size or SHA256 mismatch')
+    ocr_lic_dest = build_info / 'licenses' / f"{ocr_meta['package']}-{ocr_meta['version']}" / 'LICENSE'
+    ocr_lic_dest.parent.mkdir(parents=True, exist_ok=True)
+    ocr_lic_dest.write_bytes(lic_bytes)
+    components.append({
+        'name': ocr_meta['package'],
+        'version': ocr_meta['version'],
+        'license': ocr_meta['license'],
+        'files': [{
+            'path': ocr_lic_dest.relative_to(build_info).as_posix(),
+            'sha256': lic_meta['sha256'],
+            'source': f"ddddocr=={ocr_meta['version']} ({ocr_meta['wheel']['source']}): {lic_meta['wheel_path']}",
+        }],
+    })
+
 inventory = {
     'schema_version': 1,
     'components': components,
@@ -313,7 +396,9 @@ info = {
 }
 (build_info / 'BUILD-INFO.json').write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 '@
-    & $PythonPath -c $MetaPy $Root $BuildInfoDir $OrtManifestPath $TargetTriple $Version $RustcVersion ($OcrBundled.ToString().ToLowerInvariant())
+    $MetaOcrManifest = if ($OcrBundled) { $OcrManifestPath } else { 'unused' }
+    $MetaOcrLicense = if ($OcrBundled) { $ResolvedOcrLicense } else { 'unused' }
+    & $PythonPath -c $MetaPy $Root $BuildInfoDir $OrtManifestPath $TargetTriple $Version $RustcVersion ($OcrBundled.ToString().ToLowerInvariant()) $MetaOcrManifest $MetaOcrLicense
     Assert-Exit 'License inventory and build metadata generation'
 
     [IO.File]::WriteAllText((Join-Path $BuildInfoDir 'TOOLCHAIN.txt'), "${CargoVersion}`n${RustcVersion}`nSOURCE_DATE_EPOCH=${Epoch}`n", [Text.UTF8Encoding]::new($false))

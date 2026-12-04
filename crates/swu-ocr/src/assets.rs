@@ -46,7 +46,7 @@ pub struct OcrConfig {
 
 /// Resolve OCR model, charset, and optional ONNX Runtime dynamic library paths.
 ///
-/// Directory priority: `SWU_OCR_DIR` -> `<exe_dir>/ocr/` -> macOS `<exe_dir>/../Resources/ocr/`.
+/// Directory priority: `SWU_OCR_DIR` -> `<exe_dir>/ocr/` -> `<exe_dir>/../ocr/` -> macOS `<exe_dir>/../Resources/ocr/`.
 /// Dynamic library priority: `ORT_DYLIB_PATH` -> `<ocr_dir>/<lib>` -> `<exe_dir>/<lib>` ->
 /// `<exe_dir>/../lib/<lib>` -> `<exe_dir>/../Frameworks/<lib>`.
 /// If `SWU_OCR_MANIFEST` is set or the OCR directory contains `ocr-manifest.json`/`manifest.json`,
@@ -69,8 +69,7 @@ pub fn resolve_ocr_config() -> Result<OcrConfig, OcrError> {
     Ok(config)
 }
 
-pub(crate) fn trimmed_env_var(name: &str) -> Option<OsString> {
-    let value = env::var_os(name)?;
+fn trim_os_string(value: OsString) -> Option<OsString> {
     let trimmed = value
         .to_str()
         .map(|s| OsString::from(s.trim()))
@@ -78,12 +77,20 @@ pub(crate) fn trimmed_env_var(name: &str) -> Option<OsString> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
+pub(crate) fn trimmed_env_var(name: &str) -> Option<OsString> {
+    trim_os_string(env::var_os(name)?)
+}
+
 pub(crate) fn platform_ort_dylib_name() -> &'static str {
     ORT_DYLIB_NAME
 }
 
-fn find_ocr_dir(exe_dir: Option<&Path>) -> Result<PathBuf, OcrError> {
-    if let Some(dir) = trimmed_env_var("SWU_OCR_DIR") {
+/// Discover the OCR asset directory using an explicit `SWU_OCR_DIR` override or executable-relative fallbacks.
+pub fn find_ocr_dir_with(
+    env_dir: Option<OsString>,
+    exe_dir: Option<&Path>,
+) -> Result<PathBuf, OcrError> {
+    if let Some(dir) = env_dir.and_then(trim_os_string) {
         let candidate = PathBuf::from(dir);
         return check_ocr_dir(&candidate).map(|()| candidate);
     }
@@ -91,6 +98,7 @@ fn find_ocr_dir(exe_dir: Option<&Path>) -> Result<PathBuf, OcrError> {
     let mut candidates = Vec::new();
     if let Some(exe_dir) = exe_dir {
         candidates.push(exe_dir.join("ocr"));
+        candidates.push(exe_dir.join("..").join("ocr"));
         #[cfg(target_os = "macos")]
         {
             candidates.push(exe_dir.join("..").join("Resources").join("ocr"));
@@ -105,6 +113,10 @@ fn find_ocr_dir(exe_dir: Option<&Path>) -> Result<PathBuf, OcrError> {
         }
     }
     Err(OcrError::AssetNotFound)
+}
+
+fn find_ocr_dir(exe_dir: Option<&Path>) -> Result<PathBuf, OcrError> {
+    find_ocr_dir_with(env::var_os("SWU_OCR_DIR"), exe_dir)
 }
 
 fn check_ocr_dir(dir: &Path) -> Result<(), OcrError> {
@@ -142,7 +154,8 @@ fn find_ort_dylib(ocr_dir: &Path, exe_dir: Option<&Path>) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-pub(crate) fn verify_config_manifest(config: &OcrConfig) -> Result<(), OcrError> {
+/// Verify `common_old.onnx`, `charset.json`, and optional ORT library digests against a manifest.
+pub fn verify_config_manifest(config: &OcrConfig) -> Result<(), OcrError> {
     let manifest_path = if let Some(explicit) = trimmed_env_var("SWU_OCR_MANIFEST") {
         Some(PathBuf::from(explicit))
     } else if let Some(parent) = config.model_path.parent() {
