@@ -140,8 +140,19 @@ def _chinese_to_int(text: str) -> int | None:
 
 def _building_name(label: str, bounds: CampusBounds) -> str:
     name = re.sub(r"\s+", "", label)
-    name = re.sub(rf"^(?:重庆市?)?(?:{bounds.district}区?)?(?:天生路\d+号)?", "", name)
-    return re.sub(rf"^(?:西南大学)?(?:[（(]?{bounds.district}校区[）)]?)?", "", name)
+    name = re.sub(r"^重庆市?", "", name)
+    if name.startswith(f"{bounds.district}区"):
+        name = name[len(bounds.district) + 1 :]
+    elif name.startswith(bounds.district) and not name.startswith(f"{bounds.district}校区"):
+        name = name[len(bounds.district) :]
+    if bounds == RONGCHANG_CAMPUS:
+        subdistrict_pattern = r"(?:昌州街道)?"
+        road_pattern = r"(?:学院路\d+号)?"
+    else:
+        subdistrict_pattern = r"(?:天生街道|北温泉街道)?"
+        road_pattern = r"(?:天生路\d+号)?"
+    name = re.sub(rf"^{subdistrict_pattern}{road_pattern}", "", name)
+    return re.sub(rf"^(?:西南大学|[（(]?{bounds.district}校区[）)]?)+", "", name)
 
 
 def build_dormitory_queries(building: str) -> tuple[list[str], CampusBounds, tuple[str, ...]]:

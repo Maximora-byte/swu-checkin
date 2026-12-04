@@ -96,26 +96,65 @@ pub fn wgs84_to_gcj02(lat: f64, lon: f64) -> Result<Coordinates, ApiSchemaError>
     )
 }
 
+fn campus_prefix_parts(campus: CampusBounds) -> (&'static [&'static str], &'static str) {
+    if campus == RONGCHANG_CAMPUS {
+        (&["昌州街道"], "学院路")
+    } else {
+        (&["天生街道", "北温泉街道"], "天生路")
+    }
+}
+
+fn strip_road_number<'a>(name: &'a str, road: &str) -> &'a str {
+    let Some(mut rest) = name.strip_prefix(road) else {
+        return name;
+    };
+    let mut digits = 0usize;
+    while let Some(ch) = rest.chars().next()
+        && decimal_digit(ch).is_some()
+    {
+        digits += 1;
+        rest = &rest[ch.len_utf8()..];
+    }
+    if digits > 0
+        && let Some(after_hao) = rest.strip_prefix('号')
+    {
+        return after_hao;
+    }
+    name
+}
+
 fn building_name(label: &str, campus: CampusBounds) -> String {
-    static STREET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^天生路\d+号").unwrap());
     let compact: String = label.chars().filter(|ch| !ch.is_whitespace()).collect();
     let mut name = compact.as_str();
     if let Some(rest) = name.strip_prefix("重庆") {
         name = rest.strip_prefix('市').unwrap_or(rest);
     }
     if let Some(rest) = name.strip_prefix(campus.district) {
-        name = rest.strip_prefix('区').unwrap_or(rest);
+        if let Some(after_qu) = rest.strip_prefix('区') {
+            name = after_qu;
+        } else if !rest.starts_with("校区") {
+            name = rest;
+        }
     }
-    if let Some(street) = STREET.find(name) {
-        name = &name[street.end()..];
+    let (subdistricts, road) = campus_prefix_parts(campus);
+    if let Some(rest) = subdistricts.iter().find_map(|sub| name.strip_prefix(sub)) {
+        name = rest;
     }
-    name = name.strip_prefix("西南大学").unwrap_or(name);
-    let unwrapped = name.strip_prefix(['（', '(']).unwrap_or(name);
-    if let Some(rest) = unwrapped
-        .strip_prefix(campus.district)
-        .and_then(|s| s.strip_prefix("校区"))
-    {
-        name = rest.strip_prefix(['）', ')']).unwrap_or(rest);
+    name = strip_road_number(name, road);
+    loop {
+        if let Some(rest) = name.strip_prefix("西南大学") {
+            name = rest;
+            continue;
+        }
+        let unwrapped = name.strip_prefix(['（', '(']).unwrap_or(name);
+        if let Some(rest) = unwrapped
+            .strip_prefix(campus.district)
+            .and_then(|s| s.strip_prefix("校区"))
+        {
+            name = rest.strip_prefix(['）', ')']).unwrap_or(rest);
+            continue;
+        }
+        break;
     }
     name.to_owned()
 }
