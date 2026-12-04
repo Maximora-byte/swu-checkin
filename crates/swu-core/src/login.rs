@@ -100,29 +100,53 @@ fn sanitize_html_ident(raw: &str) -> &str {
     }
 }
 
-fn extract_cjk_only(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    let mut count = 0usize;
-    let mut prev_space = true;
-    for ch in text.chars() {
-        if ('\u{4E00}'..='\u{9FFF}').contains(&ch) || "。，！？：；（）【】、".contains(ch)
-        {
-            if count >= max_chars {
+fn is_cjk_or_zh_punct(ch: char) -> bool {
+    ('\u{4E00}'..='\u{9FFF}').contains(&ch) || "。，！？：；（）【】、".contains(ch)
+}
+
+fn push_ascii_word(out: &mut String, buf: &mut String, max_chars: usize) {
+    if (2..=24).contains(&buf.len()) && out.chars().count() + buf.len() <= max_chars {
+        out.push_str(buf);
+    }
+    buf.clear();
+}
+
+fn extract_safe_ui_text(text: &str, max_chars: usize) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut total_chars = 0usize;
+
+    for token in text.split_whitespace() {
+        let allow_ascii_words = !token
+            .chars()
+            .any(|c| c.is_ascii() && !c.is_ascii_alphabetic());
+        let mut piece = String::new();
+        let mut ascii_buf = String::new();
+        let remaining = max_chars.saturating_sub(total_chars);
+
+        for ch in token.chars() {
+            if is_cjk_or_zh_punct(ch) {
+                push_ascii_word(&mut piece, &mut ascii_buf, remaining);
+                if piece.chars().count() < remaining {
+                    piece.push(ch);
+                }
+            } else if allow_ascii_words && ch.is_ascii_alphabetic() {
+                ascii_buf.push(ch);
+            } else {
+                push_ascii_word(&mut piece, &mut ascii_buf, remaining);
+            }
+        }
+        push_ascii_word(&mut piece, &mut ascii_buf, remaining);
+
+        if !piece.is_empty() {
+            total_chars += piece.chars().count() + usize::from(!parts.is_empty());
+            parts.push(piece);
+            if total_chars >= max_chars {
                 break;
             }
-            out.push(ch);
-            count += 1;
-            prev_space = false;
-        } else if ch.is_whitespace() && !prev_space {
-            if count >= max_chars {
-                break;
-            }
-            out.push(' ');
-            count += 1;
-            prev_space = true;
         }
     }
-    out.trim().to_owned()
+
+    parts.join(" ")
 }
 
 fn describe_unexpected_auth_page(html: &str) -> String {
@@ -156,11 +180,11 @@ fn describe_unexpected_auth_page(html: &str) -> String {
     let headings: Vec<String> = dom
         .elements()
         .filter(|el| matches!(el.tag_name(), "h1" | "h2" | "h3" | "p" | "title"))
-        .map(|el| extract_cjk_only(&el.text(), 80))
+        .map(|el| extract_safe_ui_text(&el.text(), 80))
         .filter(|text| !text.is_empty())
         .take(8)
         .collect();
-    format!("forms={form_names:?} inputs={input_keys:?} markers={markers:?} cjk_text={headings:?}")
+    format!("forms={form_names:?} inputs={input_keys:?} markers={markers:?} ui_text={headings:?}")
 }
 
 fn describe_redirect_target(base_url: &str, status: u16, location: Option<&str>) -> String {
@@ -624,19 +648,19 @@ impl AuthHttpSession for ReqwestAuthSession {
             _ => return Err(AuthSessionError::Network),
         };
         let mut sent_cookie_names: Vec<String> = Vec::new();
+        let mut sent_cookie_lens: Vec<usize> = Vec::new();
         if let Some(cookie_value) = self.cookies.cookie_header(&parsed_url)
             && let Ok(mut hv) = HeaderValue::from_str(&cookie_value)
         {
-            sent_cookie_names = cookie_value
-                .split(';')
-                .filter_map(|pair| {
-                    pair.trim()
-                        .split_once('=')
-                        .map(|(name, _)| name.trim())
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect();
+            for pair in cookie_value.split(';') {
+                if let Some((name, val)) = pair.trim().split_once('=') {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        sent_cookie_names.push(trimmed.to_owned());
+                        sent_cookie_lens.push(val.trim().len());
+                    }
+                }
+            }
             hv.set_sensitive(true);
             builder = builder.header(COOKIE, hv);
         }
@@ -649,13 +673,15 @@ impl AuthHttpSession for ReqwestAuthSession {
         let response_url = response.url().as_str().to_owned();
         let mut set_cookies = 0usize;
         let mut set_cookie_names: Vec<String> = Vec::new();
+        let mut set_cookie_lens: Vec<usize> = Vec::new();
         for header in response.headers().get_all(SET_COOKIE) {
             if let Ok(raw) = header.to_str() {
                 set_cookies += 1;
-                if let Some((name, _)) = raw.split(';').next().unwrap_or("").split_once('=') {
+                if let Some((name, val)) = raw.split(';').next().unwrap_or("").split_once('=') {
                     let trimmed = name.trim();
                     if !trimmed.is_empty() {
                         set_cookie_names.push(trimmed.to_owned());
+                        set_cookie_lens.push(val.trim().len());
                     }
                 }
                 self.cookies.store_from_header(response.url(), raw);
@@ -683,13 +709,15 @@ impl AuthHttpSession for ReqwestAuthSession {
         }
         if debug_auth_enabled() {
             eprintln!(
-                "[DEBUG] auth_http method={} {} sent_cookies={} sent_names={:?} set_cookies={} set_names={:?} body_bytes={} ce={} loc={}",
+                "[DEBUG] auth_http method={} {} sent_cookies={} sent_names={:?} sent_lens={:?} set_cookies={} set_names={:?} set_lens={:?} body_bytes={} ce={} loc={}",
                 request.method,
                 describe_auth_response(status, &response_url),
                 sent_cookies,
                 sent_cookie_names,
+                sent_cookie_lens,
                 set_cookies,
                 set_cookie_names,
+                set_cookie_lens,
                 body.len(),
                 has_content_encoding,
                 describe_redirect_target(&response_url, status, location.as_deref())
@@ -1245,7 +1273,7 @@ mod tests {
     fn describe_unexpected_auth_page_summarizes_structure_without_leaking_values() {
         let html = r#"
             <html><body>
-                <h3>验证失败。测试原因 SECRET12345 user@example.com</h3>
+                <h3>处理 AuthModule 时出错 SECRET12345 user@example.com SECRET_TOKEN</h3>
                 <p>SECRET_USER_PII_DO_NOT_LEAK 验证失败，请检查安全风险</p>
                 <form name="Login" action="/am/UI/Login">
                     <input type="hidden" name="IDToken1" value="SECRET_VALUE_12345">
@@ -1266,12 +1294,142 @@ mod tests {
             summary.contains("验证失败") && summary.contains("安全") && summary.contains("风险"),
             "summary={summary}"
         );
-        assert!(summary.contains("验证失败。测试原因"), "summary={summary}");
+        assert!(
+            summary.contains("处理 AuthModule 时出错"),
+            "summary={summary}"
+        );
         assert!(
             !summary.contains("SECRET")
                 && !summary.contains("12345")
-                && !summary.contains("example"),
+                && !summary.contains("user")
+                && !summary.contains("example")
+                && !summary.contains("TOKEN"),
             "summary leaked value: {summary}"
+        );
+    }
+
+    #[test]
+    fn des_matches_all_printable_ascii_and_24_char_random() {
+        let random = "Ab+Cd/Ef01=GhIjKlMnOpQr=";
+        let cases = [
+            (
+                " !\"#$%&'()*+,-.",
+                "/0123456789:;<=",
+                "6C63EE4289573D90B105B4D40234C7737156853B6DE2EA9C95B0D6BFEA29C10E",
+                "7F96B67F5AE1724B0D77A1A26AAA4A2F3BBE40EB991820AD9768E508635ED180",
+            ),
+            (
+                ">?@ABCDEFGHIJKL",
+                "MNOPQRSTUVWXYZ[",
+                "EB3A61B6D13E3FD2CC8EE4B0887AF9AB08563C7462F5A79D5F4E788ECBE5C07B",
+                "2C23B5456A0ED4E2AFC84517ED3F1CF2DDD34AEFA58419026C5A3D2BDBA7791C",
+            ),
+            (
+                "\\]^_`abcdefghij",
+                "klmnopqrstuvwxy",
+                "9A7CFDD9C6BE1765CC244CDB02641000B60FEBD1F8E1554ACF0144DD66CEBCCB",
+                "4D8538363D9B14A5FBFA32D1BDAE88B5F5B99D1FE6552C0186B8F4184BECE719",
+            ),
+            (
+                "z{|}~",
+                " !\"#$%&'()*+,-.",
+                "DCAA9BCC7FC93F228A995B58451004C8",
+                "6C63EE4289573D90B105B4D40234C7737156853B6DE2EA9C95B0D6BFEA29C10E",
+            ),
+        ];
+        for (u, p, expected_u, expected_p) in cases {
+            let (actual_u, actual_p) = des_encrypt_pair(u, p, random);
+            assert_eq!(actual_u, expected_u, "u mismatch for {u:?}");
+            assert_eq!(actual_p, expected_p, "p mismatch for {p:?}");
+        }
+    }
+
+    #[test]
+    fn reqwest_post_form_wire_matches_python_urlencode() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_text = String::from_utf8_lossy(&raw[..hdr_end]);
+                    let content_len = headers_text
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= hdr_end + 4 + content_len {
+                        break;
+                    }
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            raw
+        });
+
+        let mut form = BTreeMap::new();
+        form.insert("IDToken1".to_owned(), "A".repeat(64));
+        form.insert("IDToken2".to_owned(), "B".repeat(64));
+        form.insert("IDToken3".to_owned(), String::new());
+        form.insert(
+            "SunQueryParamsString".to_owned(),
+            "c2VydmljZT1pbml0U2VydmljZQ==".to_owned(),
+        );
+        form.insert("encoded".to_owned(), "true".to_owned());
+        form.insert("goto".to_owned(), "aHR0cDovL2lkbS9hPTErMi8zPQ==".to_owned());
+        form.insert("gotoOnFail".to_owned(), String::new());
+        form.insert("gx_charset".to_owned(), "UTF-8".to_owned());
+        form.insert("validateCode".to_owned(), "1234".to_owned());
+
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let resp = client
+            .post(format!("http://{addr}/am/UI/Login"))
+            .header(
+                COOKIE,
+                HeaderValue::from_static(
+                    "SESSION=abc; 61zqTsrO93nzO=xyz; amlbcookie=01; AMAuthCookie=tok",
+                ),
+            )
+            .form(&form)
+            .send()
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+
+        let raw = handle.join().unwrap();
+        let raw_text = String::from_utf8(raw).unwrap();
+        let (head, body) = raw_text.split_once("\r\n\r\n").unwrap();
+        let lower_head = head.to_ascii_lowercase();
+        assert!(!lower_head.contains("transfer-encoding:"));
+        assert!(!lower_head.contains("expect:"));
+        assert!(lower_head.contains("content-type: application/x-www-form-urlencoded"));
+        assert_eq!(
+            body,
+            "IDToken1=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&IDToken2=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&IDToken3=&SunQueryParamsString=c2VydmljZT1pbml0U2VydmljZQ%3D%3D&encoded=true&goto=aHR0cDovL2lkbS9hPTErMi8zPQ%3D%3D&gotoOnFail=&gx_charset=UTF-8&validateCode=1234"
         );
     }
 }
