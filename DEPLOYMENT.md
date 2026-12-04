@@ -1,4 +1,4 @@
-# Linux systemd 部署（`v3.0.0` Rust 原生版）
+# Linux systemd 部署（`v3.0.1` Rust 原生版）
 
 macOS 手动桌面预览请参见 [macOS 指南](docs/macos-desktop.md)，Android 手动客户端请参见 [Android 指南](docs/android-client.md)；这些前端不使用本文的 systemd timer。  
 如果你想直接交给 AI Agent 完成部署、升级与探活，可直接参考 **[AI Agent 辅助部署指南](docs/agent-deployment.md)**。
@@ -48,10 +48,10 @@ sudo install -d -m 0700 -o root -g root /etc/swu-checkin
 
 ## 2. 下载、校验并安装 Rust 原生发行包
 
-从 [Releases](https://github.com/Maximora-byte/swu-checkin/releases) 确认最新稳定 tag（如 `v3.0.0`），在服务器执行：
+从 [Releases](https://github.com/Maximora-byte/swu-checkin/releases) 确认最新稳定 tag（如 `v3.0.1`），在服务器执行：
 
 ```bash
-release_tag="v3.0.0"
+release_tag="v3.0.1"
 arch="$(uname -m)"      # x86_64 或 aarch64
 variant="with-ocr"      # 或 no-ocr
 base_url="https://github.com/Maximora-byte/swu-checkin/releases/download/${release_tag}"
@@ -183,7 +183,7 @@ sudo swu-checkin-set-credentials --sync-notify
 | `SWUDK_NOTIFY_SEND_TIMEOUT` | 发送子进程总超时，默认 120 秒（允许 `30–180` 秒） |
 
 > [!NOTE]
-> **既有 OpenClaw 通知主机的无缝迁移说明**：如果当前服务器原本使用 Python 版 + `User=root` + OpenClaw（`notify.env` 中只有 `SWUDK_NOTIFY_TARGET` 而没有 `SWUDK_TELEGRAM_BOT_TOKEN`），升级主签到服务至 Rust `v3.0.0` 时**可以继续保留原有的 `swu-checkin-notify.service` 及 drop-in 不动**——Rust 与 Python 的 `/var/lib/swu-checkin/status.json` 格式（`0640`）完全双向兼容；如果打算改用原生 Bot API 直连通知，补充 `SWUDK_TELEGRAM_BOT_TOKEN` 后再安装 `swu-checkin-rust-notify.service` 并运行 `sudo swu-checkin-set-credentials --sync-notify`。
+> **既有 OpenClaw 通知主机的无缝迁移说明**：如果当前服务器原本使用 Python 版 + `User=root` + OpenClaw（`notify.env` 中只有 `SWUDK_NOTIFY_TARGET` 而没有 `SWUDK_TELEGRAM_BOT_TOKEN`），升级主签到服务至 Rust `v3.0.1` 时**可以继续保留原有的 `swu-checkin-notify.service` 及 drop-in 不动**——Rust 与 Python 的 `/var/lib/swu-checkin/status.json` 格式（`0640`）完全双向兼容；如果打算改用原生 Bot API 直连通知，补充 `SWUDK_TELEGRAM_BOT_TOKEN` 后再安装 `swu-checkin-rust-notify.service` 并运行 `sudo swu-checkin-set-credentials --sync-notify`。
 
 ---
 
@@ -205,14 +205,14 @@ sudo journalctl -u swu-checkin-notify.service -n 50 --no-pager
 
 ## 升级与回滚
 
-### 从旧 Python `v2.4.1` 升级到 Rust `v3.0.0`（可保留回滚路径）
+### 从旧 Python `v2.4.1` 升级到 Rust `v3.0.1`（可保留回滚路径）
 
 1. 记录旧目标并确认无任务正在运行：
    ```bash
    readlink -f /opt/swu-checkin
    systemctl is-active swu-checkin.service swu-checkin-probe.service swu-checkin-notify.service || true
    ```
-2. 按上文第 2 步下载并验证 `v3.0.0` 到 `/opt/swu-checkin-releases/v3.0.0` 并原子更新 `/opt/swu-checkin-rust`（保留原 `/opt/swu-checkin -> .../v2.4.1` 目录）。
+2. 按上文第 2 步下载并验证 `v3.0.1` 到 `/opt/swu-checkin-releases/v3.0.1` 并原子更新 `/opt/swu-checkin-rust`（保留原 `/opt/swu-checkin -> .../v2.4.1` 目录）。
 3. 备份原 unit 到 `/etc/swu-checkin/*.bak-v2.4.1` 后，切换 `swu-checkin.service` 与 `swu-checkin-probe.service` 至 Rust 路径（如仍沿用 OpenClaw，保留原 `swu-checkin-notify.service` 不变）。
 4. `sudo systemctl daemon-reload` → `systemd-analyze verify` → `sudo systemctl start swu-checkin-probe.service` 验证通过。
 

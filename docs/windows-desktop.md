@@ -1,14 +1,14 @@
 # Windows 桌面版
 
-Windows x64 桌面版由 MatchAll 维护，项目当前正式版本 **3.0.0**；安装器与免安装 ZIP 见 [v3.0.0](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.0)。桌面端自 `3.0.0` 起已切换为纯 Rust + Slint `1.16.1` 原生应用，内置 `ddddocr 1.6.1` 模型与 ONNX Runtime `1.23.2` 动态库，无需 Python、uv 或 Tcl/Tk 环境，安装器默认仅为当前用户安装。Windows 包尚未获得 Authenticode 签名，干净 Windows 10/11 实机覆盖有限；不要把云端构建和 GUI smoke 当作所有用户环境保证。见 [v3.0.0 版本说明](releases/v3.0.0.md)。
+Windows x64 桌面版由 MatchAll 维护，项目当前正式版本 **3.0.1**；安装器与免安装 ZIP 见 [v3.0.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.1)。桌面端自 `3.0.0` 起已切换为纯 Rust + Slint `1.16.1` 原生应用，内置 `ddddocr 1.6.1` 模型与 ONNX Runtime `1.23.2` 动态库，无需 Python、uv 或 Tcl/Tk 环境，安装器默认仅为当前用户安装。Windows 包尚未获得 Authenticode 签名，干净 Windows 10/11 实机覆盖有限；不要把云端构建和 GUI smoke 当作所有用户环境保证。见 [v3.0.1 版本说明](releases/v3.0.1.md)。
 
 历史里程碑参考：Python 基线阶段（`2.4.1`）及 Rust `PR #104` / `rust-v2.4.1-pre.1` 阶段已完成 `windows-desktop-rust.yml` 的 Inno Setup / Portable 构建、`--self-test`、计划任务冒烟、隔离安装/卸载及从 Python `v2.4.1` 原地升级校验。每个记录只证明对应源码 commit 的检查结果，不构成学校认证、Windows 10/11 全面支持或未来候选 tag 资产的保证。
 
-免安装使用可选择完整应用 ZIP，见 [Windows 免安装指南](windows-portable.md)。构建输出明确命名的 `SWUCheckin-3.0.0-win-x64-Portable.zip`；安装版行为和用户数据目录不变。
+免安装使用可选择完整应用 ZIP，见 [Windows 免安装指南](windows-portable.md)。构建输出明确命名的 `SWUCheckin-3.0.1-win-x64-Portable.zip`；安装版行为和用户数据目录不变。
 
 ## 面向使用者
 
-安装程序文件为 `SWUCheckin-3.0.0-win-x64-Setup.exe`。从本仓库 Releases 核对资产和 `SHA256SUMS.txt` 后安装，并从开始菜单打开 **SWU Checkin**；开发者显示为 **MatchAll**。无需另装 Python、uv 或 OCR 模型。支持目标为 Windows 10/11 x64，其他架构未验收。GitHub 自动生成的源码 ZIP 不是安装包。
+安装程序文件为 `SWUCheckin-3.0.1-win-x64-Setup.exe`。从本仓库 Releases 核对资产和 `SHA256SUMS.txt` 后安装，并从开始菜单打开 **SWU Checkin**；开发者显示为 **MatchAll**。无需另装 Python、uv 或 OCR 模型。支持目标为 Windows 10/11 x64，其他架构未验收。GitHub 自动生成的源码 ZIP 不是安装包。
 
 - 默认安装到 `%LOCALAPPDATA%\Programs\SWUCheckin`，仅当前用户可用，无需管理员权限
 - 默认打开图形窗口；安装程序不会登录账号、注册计划任务或自动启动程序

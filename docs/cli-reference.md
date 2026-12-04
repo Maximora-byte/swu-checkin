@@ -1,6 +1,6 @@
 # CLI 与状态码参考
 
-本文描述 MatchAll 维护的 **3.0.0** Rust 原生 CLI（与归档 Python CLI 保持契约零差异），CLI 状态码与 JSON schema v1 沿用。下载和版本范围见 [v3.0.0](releases/v3.0.0.md)。图形应用另见 [Windows 桌面](windows-desktop.md)、[macOS 预览](macos-desktop.md)和 [Android](android-client.md)，它们不提供同一套 CLI 参数。部署时使用同一 tag 的代码与发行包。
+本文描述 MatchAll 维护的 **3.0.1** Rust 原生 CLI（与归档 Python CLI 保持契约零差异），CLI 状态码与 JSON schema v1 沿用。下载和版本范围见 [v3.0.1](releases/v3.0.1.md)。图形应用另见 [Windows 桌面](windows-desktop.md)、[macOS 预览](macos-desktop.md)和 [Android](android-client.md)，它们不提供同一套 CLI 参数。部署时使用同一 tag 的代码与发行包。
 
 ## 命令
 

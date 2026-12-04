@@ -5,6 +5,7 @@ use std::fmt;
 use std::io::Read;
 use std::time::Duration;
 
+use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use reqwest::blocking::Client;
 use reqwest::header::{COOKIE, HeaderValue, LOCATION, SET_COOKIE};
 use serde_json::Value;
@@ -117,6 +118,7 @@ struct StoredCookie {
     host_only: bool,
     path: String,
     secure: bool,
+    expires_at: Option<DateTime<Utc>>,
 }
 
 impl fmt::Debug for SessionCookieJar {
@@ -161,8 +163,124 @@ fn domain_matches(request_host: &str, cookie_domain: &str, host_only: bool) -> b
         .is_some()
 }
 
+fn is_cookie_date_delimiter(b: u8) -> bool {
+    b == b'\t'
+        || (0x20..=0x2F).contains(&b)
+        || (0x3B..=0x40).contains(&b)
+        || (0x5B..=0x60).contains(&b)
+        || (0x7B..=0x7E).contains(&b)
+}
+
+fn parse_cookie_time(token: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = token.split(':');
+    let h_str = parts.next()?;
+    let m_str = parts.next()?;
+    let s_str = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let is_two_digits =
+        |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !is_two_digits(h_str) || !is_two_digits(m_str) || !is_two_digits(s_str) {
+        return None;
+    }
+    let h: u32 = h_str.parse().ok()?;
+    let m: u32 = m_str.parse().ok()?;
+    let s: u32 = s_str.parse().ok()?;
+    if h > 23 || m > 59 || s > 59 {
+        return None;
+    }
+    Some((h, m, s))
+}
+
+fn parse_cookie_month(token: &str) -> Option<u32> {
+    if token.len() < 3 || !token.is_ascii() {
+        return None;
+    }
+    match token[..3].to_ascii_lowercase().as_str() {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+/// Parse an RFC 6265 §5.1.1 cookie `Expires` date string into UTC.
+fn parse_cookie_expires(raw: &str) -> Option<DateTime<Utc>> {
+    let mut time: Option<(u32, u32, u32)> = None;
+    let mut day: Option<u32> = None;
+    let mut month: Option<u32> = None;
+    let mut year: Option<i32> = None;
+
+    for token in raw
+        .split(|c: char| c.is_ascii() && is_cookie_date_delimiter(c as u8))
+        .filter(|t| !t.is_empty())
+    {
+        if time.is_none()
+            && let Some(parsed) = parse_cookie_time(token)
+        {
+            time = Some(parsed);
+            continue;
+        }
+        if day.is_none()
+            && (1..=2).contains(&token.len())
+            && token.bytes().all(|b| b.is_ascii_digit())
+        {
+            let d: u32 = token.parse().ok()?;
+            if (1..=31).contains(&d) {
+                day = Some(d);
+                continue;
+            }
+        }
+        if month.is_none()
+            && let Some(m) = parse_cookie_month(token)
+        {
+            month = Some(m);
+            continue;
+        }
+        if year.is_none()
+            && (token.len() == 2 || token.len() == 4)
+            && token.bytes().all(|b| b.is_ascii_digit())
+        {
+            let mut y: i32 = token.parse().ok()?;
+            if token.len() == 2 {
+                if (70..=99).contains(&y) {
+                    y += 1900;
+                } else {
+                    y += 2000;
+                }
+            }
+            if y >= 1601 {
+                year = Some(y);
+            }
+        }
+    }
+
+    let (hour, minute, second) = time?;
+    Utc.with_ymd_and_hms(year?, month?, day?, hour, minute, second)
+        .single()
+}
+
 impl SessionCookieJar {
     pub fn store_from_header(&mut self, request_url: &Url, header_value: &str) {
+        self.store_from_header_at(request_url, header_value, Utc::now());
+    }
+
+    pub fn store_from_header_at(
+        &mut self,
+        request_url: &Url,
+        header_value: &str,
+        now: DateTime<Utc>,
+    ) {
         let Some(request_host) = request_url.host_str() else {
             return;
         };
@@ -184,7 +302,8 @@ impl SessionCookieJar {
         let mut host_only = true;
         let mut path = default_cookie_path(request_url.path());
         let mut secure = false;
-        let mut expired = false;
+        let mut max_age: Option<i64> = None;
+        let mut expires_attr: Option<DateTime<Utc>> = None;
 
         for attr in parts {
             let trimmed = attr.trim();
@@ -213,12 +332,26 @@ impl SessionCookieJar {
                 } else {
                     return;
                 }
-            } else if key.eq_ignore_ascii_case("max-age")
-                && val.parse::<i64>().is_ok_and(|secs| secs <= 0)
+            } else if key.eq_ignore_ascii_case("max-age") {
+                if let Ok(secs) = val.parse::<i64>() {
+                    max_age = Some(secs);
+                }
+            } else if key.eq_ignore_ascii_case("expires")
+                && let Some(parsed) = parse_cookie_expires(val)
             {
-                expired = true;
+                expires_attr = Some(parsed);
             }
         }
+
+        // RFC 6265 §5.3: Max-Age takes precedence over Expires.
+        let effective_expiry = match max_age {
+            Some(secs) => {
+                let clamped = secs.clamp(-315_360_000_000, 315_360_000_000);
+                Some(now + ChronoDuration::seconds(clamped))
+            }
+            None => expires_attr,
+        };
+        let expired = effective_expiry.is_some_and(|exp| exp <= now);
 
         self.cookies.retain(|c| {
             !(c.name == name && c.domain.eq_ignore_ascii_case(&domain) && c.path == path)
@@ -231,22 +364,33 @@ impl SessionCookieJar {
                 host_only,
                 path,
                 secure,
+                expires_at: effective_expiry,
             });
         }
     }
 
     pub fn cookie_header(&self, url: &Url) -> Option<String> {
+        self.cookie_header_at(url, Utc::now())
+    }
+
+    pub fn cookie_header_at(&self, url: &Url, now: DateTime<Utc>) -> Option<String> {
         let host = url.host_str()?;
         let is_https = url.scheme() == "https";
         let req_path = url.path();
-        let pairs: Vec<String> = self
+        let mut matched: Vec<&StoredCookie> = self
             .cookies
             .iter()
             .filter(|c| {
                 (!c.secure || is_https)
+                    && c.expires_at.is_none_or(|exp| exp > now)
                     && domain_matches(host, &c.domain, c.host_only)
                     && path_matches(req_path, &c.path)
             })
+            .collect();
+        // RFC 6265 §5.4: more specific cookie paths come first, preserving creation order for ties.
+        matched.sort_by_key(|a| std::cmp::Reverse(a.path.len()));
+        let pairs: Vec<String> = matched
+            .into_iter()
             .map(|c| format!("{}={}", c.name, c.value))
             .collect();
         (!pairs.is_empty()).then(|| pairs.join("; "))
@@ -749,4 +893,91 @@ pub fn authenticate_token(
     authenticate_token_with_session(&mut session, username, password, captcha, 3, |delay| {
         std::thread::sleep(delay);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expires_in_past_deletes_existing_cookie_like_openam_logout() {
+        let login_url = Url::parse("https://idm.swu.edu.cn/am/UI/Login").unwrap();
+        let auth_url = Url::parse("https://idm.swu.edu.cn/am/oauth2/authorize").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(&login_url, "AMAuthCookie=active; Path=/", now);
+        jar.store_from_header_at(&login_url, "SESSION=sid-1; Path=/am; HttpOnly", now);
+        jar.store_from_header_at(&login_url, "iPlanetDirectoryPro=sso-1; Path=/", now);
+        jar.store_from_header_at(
+            &login_url,
+            "AMAuthCookie=LOGOUT; Expires=Thu, 01-Jan-1970 00:00:10 GMT; Path=/",
+            now,
+        );
+
+        assert_eq!(
+            jar.cookie_header_at(&auth_url, now).as_deref(),
+            Some("SESSION=sid-1; iPlanetDirectoryPro=sso-1")
+        );
+    }
+
+    #[test]
+    fn expires_in_future_keeps_cookie() {
+        let cas_url = Url::parse("https://uaaap.swu.edu.cn/cas/oauth2.0/authorize").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(
+            &cas_url,
+            "61zqTsrO93nzO=edge-1; Path=/; expires=Mon, 01 Dec 2036 15:20:29 GMT; Secure; HttpOnly",
+            now,
+        );
+
+        assert_eq!(
+            jar.cookie_header_at(&cas_url, now).as_deref(),
+            Some("61zqTsrO93nzO=edge-1")
+        );
+        let after_expiry = Utc.with_ymd_and_hms(2036, 12, 1, 15, 20, 29).unwrap();
+        assert_eq!(jar.cookie_header_at(&cas_url, after_expiry), None);
+    }
+
+    #[test]
+    fn max_age_takes_precedence_over_expires() {
+        let cas_url = Url::parse("https://uaaap.swu.edu.cn/cas/login").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(
+            &cas_url,
+            "KEEP=yes; Max-Age=60; Expires=Thu, 01-Jan-1970 00:00:10 GMT; Path=/cas/",
+            now,
+        );
+        jar.store_from_header_at(
+            &cas_url,
+            "DROP=no; Max-Age=0; Expires=Mon, 01 Dec 2036 15:20:29 GMT; Path=/cas/",
+            now,
+        );
+
+        assert_eq!(
+            jar.cookie_header_at(&cas_url, now).as_deref(),
+            Some("KEEP=yes")
+        );
+    }
+
+    #[test]
+    fn cookie_header_orders_more_specific_paths_first() {
+        let idm_root = Url::parse("https://idm.swu.edu.cn/").unwrap();
+        let idm_am = Url::parse("https://idm.swu.edu.cn/am/UI/Login").unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 20, 0).unwrap();
+
+        let mut jar = SessionCookieJar::default();
+        jar.store_from_header_at(&idm_root, "ROOT_A=1; Path=/", now);
+        jar.store_from_header_at(&idm_am, "AM_SPEC=2; Path=/am", now);
+        jar.store_from_header_at(&idm_root, "ROOT_B=3; Path=/", now);
+
+        assert_eq!(
+            jar.cookie_header_at(&idm_am, now).as_deref(),
+            Some("AM_SPEC=2; ROOT_A=1; ROOT_B=3")
+        );
+    }
 }
