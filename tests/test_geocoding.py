@@ -302,9 +302,7 @@ def test_amap_selects_rongchang_building_after_a_coarse_result():
 
 
 def test_build_dormitory_queries_strips_subdistricts_and_repeated_campus_prefixes():
-    queries, bounds, tokens = build_dormitory_queries(
-        "重庆市北碚区天生街道西南大学西南大学(北碚校区)橘园12舍"
-    )
+    queries, bounds, tokens = build_dormitory_queries("重庆市北碚区天生街道西南大学西南大学(北碚校区)橘园12舍")
     assert bounds is BEIBEI_CAMPUS
     assert tokens == ("橘园十二舍", "橘园12舍")
     assert queries[:2] == ["北碚 橘园十二舍", "北碚 橘园12舍"]
@@ -325,9 +323,7 @@ def test_build_dormitory_queries_strips_subdistricts_and_repeated_campus_prefixe
 def test_unknown_subdistrict_fails_closed_without_querying_maps():
     session = Mock()
     with pytest.raises(DormitorySchemaError):
-        resolve_dormitory_coordinates(
-            "重庆市北碚区未知街道西南大学橘园1舍", session=session, amap_api_key="test"
-        )
+        resolve_dormitory_coordinates("重庆市北碚区未知街道西南大学橘园1舍", session=session, amap_api_key="test")
     session.get.assert_not_called()
 
 
