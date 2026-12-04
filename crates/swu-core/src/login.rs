@@ -1,13 +1,14 @@
 //! SWU unified-identity login: OAuth/CAS discovery, captcha, and token exchange.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::Read;
 use std::time::Duration;
 
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use reqwest::blocking::Client;
-use reqwest::header::{COOKIE, HeaderValue, LOCATION, SET_COOKIE};
+use reqwest::header::{CONTENT_ENCODING, COOKIE, HeaderValue, LOCATION, SET_COOKIE};
 use serde_json::Value;
 use url::Url;
 
@@ -17,10 +18,11 @@ use crate::identity::{choose_identity_code, identity_selection_data};
 use crate::oauth_flow::{
     AuthRedirectTarget, CAS_LOGIN_ENTRY_URL, OAuthDiscoveryDetail, OAuthDiscoveryError, OAuthFlow,
     TRUSTED_SWU_HOSTS, build_cas_callback_url, build_idm_authorize_url, build_login_form_data,
-    discover_federated_cas_login_url, extract_ticket_from_url, parse_login_form,
-    resolve_auth_chain_hop, resolve_legacy_idm_login_redirect, resolve_trusted_redirect,
-    validate_cas_callback_response, validate_cas_login_url, validate_idm_login_response,
-    validate_idm_login_url, validate_oauth_authorize_url, validate_trusted_swu_url,
+    describe_auth_response, discover_federated_cas_login_url, extract_ticket_from_url,
+    parse_login_form, resolve_auth_chain_hop, resolve_legacy_idm_login_redirect,
+    resolve_trusted_redirect, validate_cas_callback_response, validate_cas_login_url,
+    validate_idm_login_response, validate_idm_login_url, validate_oauth_authorize_url,
+    validate_trusted_swu_url,
 };
 
 pub const TOKEN_EXCHANGE_URL: &str =
@@ -31,6 +33,27 @@ pub const MAX_AUTH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const CREDENTIAL_REJECTION_MARKERS: &[&str] =
     &["用户名或密码", "账号或密码", "用户名密码错误", "密码错误"];
 const CAPTCHA_REJECTION_MARKERS: &[&str] = &["验证码错误", "验证码不正确", "validateCode"];
+
+fn debug_auth_enabled() -> bool {
+    std::env::var_os("SWUDK_DEBUG_CREDENTIALS").as_deref() == Some(OsStr::new("1"))
+}
+
+fn debug_auth_log(message: &str) {
+    if debug_auth_enabled() {
+        eprintln!("[DEBUG] {message}");
+    }
+}
+
+fn describe_redirect_target(base_url: &str, status: u16, location: Option<&str>) -> String {
+    let Some(location) = location else {
+        return "none".to_owned();
+    };
+    let joined = Url::parse(base_url).and_then(|base| base.join(location));
+    match joined {
+        Ok(url) => describe_auth_response(status, url.as_str()),
+        Err(_) => "invalid".to_owned(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaptchaProviderError;
@@ -481,9 +504,11 @@ impl AuthHttpSession for ReqwestAuthSession {
             "POST" => self.client.post(parsed_url.clone()),
             _ => return Err(AuthSessionError::Network),
         };
+        let mut sent_cookies = 0usize;
         if let Some(cookie_value) = self.cookies.cookie_header(&parsed_url)
             && let Ok(mut hv) = HeaderValue::from_str(&cookie_value)
         {
+            sent_cookies = cookie_value.split(';').count();
             hv.set_sensitive(true);
             builder = builder.header(COOKIE, hv);
         }
@@ -493,11 +518,14 @@ impl AuthHttpSession for ReqwestAuthSession {
         let response = builder.send().map_err(|_| AuthSessionError::Network)?;
         let status = response.status().as_u16();
         let response_url = response.url().as_str().to_owned();
+        let mut set_cookies = 0usize;
         for header in response.headers().get_all(SET_COOKIE) {
             if let Ok(raw) = header.to_str() {
+                set_cookies += 1;
                 self.cookies.store_from_header(response.url(), raw);
             }
         }
+        let has_content_encoding = response.headers().contains_key(CONTENT_ENCODING);
         let location = response
             .headers()
             .get(LOCATION)
@@ -516,6 +544,18 @@ impl AuthHttpSession for ReqwestAuthSession {
             .map_err(|_| AuthSessionError::Network)?;
         if body.len() > request.max_bytes {
             return Err(AuthSessionError::ResponseTooLarge);
+        }
+        if debug_auth_enabled() {
+            eprintln!(
+                "[DEBUG] auth_http method={} {} sent_cookies={} set_cookies={} body_bytes={} ce={} loc={}",
+                request.method,
+                describe_auth_response(status, &response_url),
+                sent_cookies,
+                set_cookies,
+                body.len(),
+                has_content_encoding,
+                describe_redirect_target(&response_url, status, location.as_deref())
+            );
         }
         Ok(AuthHttpResponse {
             url: response_url,
@@ -797,6 +837,7 @@ pub fn authenticate_token_with_session(
 
     // Step 1: Discover OAuth state, callback, and login form from trusted HTTPS responses.
     let flow = discover_login_flow(session)?;
+    debug_auth_log("已从可信响应发现登录流程");
 
     // Step 2: Encrypt credentials with SWU legacy DES.
     let (encrypted_username, encrypted_password) =
@@ -806,10 +847,18 @@ pub fn authenticate_token_with_session(
     let mut final_login_response: Option<AuthHttpResponse> = None;
     for attempt in 1..=max_login_attempts {
         let code = solve_captcha(session, &flow.captcha_url, captcha, &mut sleep)?;
+        debug_auth_log(&format!(
+            "验证码已识别 (attempt={attempt}, len={})",
+            code.len()
+        ));
         let form_data =
             build_login_form_data(&flow, &encrypted_username, &encrypted_password, &code);
         let resp = session_post(session, &flow.form_action, form_data)?;
         let resp = follow_trusted_auth_redirects(session, resp, 8)?;
+        debug_auth_log(&format!(
+            "登录提交响应: {}",
+            describe_auth_response(resp.status, &resp.url)
+        ));
         validate_idm_login_response(resp.status, &resp.url)
             .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
         let body_text = String::from_utf8_lossy(&resp.body);
@@ -840,12 +889,22 @@ pub fn authenticate_token_with_session(
         flow.goto_value(),
     )?;
     let response = follow_trusted_auth_redirects(session, response, 8)?;
+    debug_auth_log(&format!(
+        "身份选择响应: {}",
+        describe_auth_response(response.status, &response.url)
+    ));
     validate_idm_login_response(response.status, &response.url)
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
     // Step 6: Extract and transform CAS ticket.
-    let ticket_st = extract_ticket_from_url(&response.url)
-        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
+    let ticket_st = extract_ticket_from_url(&response.url).ok_or_else(|| {
+        debug_auth_log(&format!(
+            "步骤 6 未提取到票据: {} body_bytes={}",
+            describe_auth_response(response.status, &response.url),
+            response.body.len()
+        ));
+        AuthError::from(AuthFailureReason::TicketFailed)
+    })?;
     let ticket_cd = transform_ticket(&ticket_st);
 
     // Step 7a: Visit discovered CAS callback URL.
@@ -853,12 +912,22 @@ pub fn authenticate_token_with_session(
         build_cas_callback_url(&flow, &ticket_cd).map_err(|e| AuthError::from(e.reason))?;
     let response = session_get(session, &callback_url, MAX_AUTH_RESPONSE_BYTES)?;
     let response = follow_trusted_auth_redirects(session, response, 8)?;
+    debug_auth_log(&format!(
+        "CAS callback 响应: {}",
+        describe_auth_response(response.status, &response.url)
+    ));
     validate_cas_callback_response(response.status, &response.url)
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
     // Step 7b: Extract final token ticket.
-    let token_st = extract_ticket_from_url(&response.url)
-        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
+    let token_st = extract_ticket_from_url(&response.url).ok_or_else(|| {
+        debug_auth_log(&format!(
+            "步骤 7b 未提取到票据: {} body_bytes={}",
+            describe_auth_response(response.status, &response.url),
+            response.body.len()
+        ));
+        AuthError::from(AuthFailureReason::TicketFailed)
+    })?;
 
     // Step 7c: Exchange ticket for fighter-auth-token.
     let query = url::form_urlencoded::Serializer::new(String::new())
@@ -879,6 +948,7 @@ pub fn authenticate_token_with_session(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AuthError::from(AuthFailureReason::TokenExchangeFailed))?;
+    debug_auth_log("登录成功，认证结果已确认");
     Ok(token.to_owned())
 }
 
@@ -978,6 +1048,40 @@ mod tests {
         assert_eq!(
             jar.cookie_header_at(&idm_am, now).as_deref(),
             Some("AM_SPEC=2; ROOT_A=1; ROOT_B=3")
+        );
+    }
+
+    #[test]
+    fn describe_redirect_target_redacts_secrets_across_relative_and_absolute_urls() {
+        assert_eq!(
+            describe_redirect_target("https://idm.swu.edu.cn/am/UI/Login", 302, None),
+            "none"
+        );
+        assert_eq!(
+            describe_redirect_target(
+                "https://of.swu.edu.cn/cas/login",
+                302,
+                Some("/&ticket=SECRET-TICKET-VALUE")
+            ),
+            "status=302 host=of.swu.edu.cn path=/<ticket-landing>"
+        );
+        assert_eq!(
+            describe_redirect_target(
+                "https://idm.swu.edu.cn/am/UI/Login",
+                302,
+                Some(
+                    "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=SECRET-ST-123&token=SECRET-TOK"
+                )
+            ),
+            "status=302 host=uaaap.swu.edu.cn path=/cas/oauth2.0/callbackAuthorize"
+        );
+        assert_eq!(
+            describe_redirect_target(
+                "not-a-valid-base",
+                302,
+                Some("/cas/login?ticket=SECRET-TICKET")
+            ),
+            "invalid"
         );
     }
 }
