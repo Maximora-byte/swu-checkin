@@ -100,6 +100,31 @@ fn sanitize_html_ident(raw: &str) -> &str {
     }
 }
 
+fn extract_cjk_only(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut prev_space = true;
+    for ch in text.chars() {
+        if ('\u{4E00}'..='\u{9FFF}').contains(&ch) || "。，！？：；（）【】、".contains(ch)
+        {
+            if count >= max_chars {
+                break;
+            }
+            out.push(ch);
+            count += 1;
+            prev_space = false;
+        } else if ch.is_whitespace() && !prev_space {
+            if count >= max_chars {
+                break;
+            }
+            out.push(' ');
+            count += 1;
+            prev_space = true;
+        }
+    }
+    out.trim().to_owned()
+}
+
 fn describe_unexpected_auth_page(html: &str) -> String {
     let dom = HtmlDocument::parse_document(html);
     let form_names: Vec<&str> = dom
@@ -128,7 +153,14 @@ fn describe_unexpected_auth_page(html: &str) -> String {
         .copied()
         .filter(|marker| html.contains(marker))
         .collect();
-    format!("forms={form_names:?} inputs={input_keys:?} markers={markers:?}")
+    let headings: Vec<String> = dom
+        .elements()
+        .filter(|el| matches!(el.tag_name(), "h1" | "h2" | "h3" | "p" | "title"))
+        .map(|el| extract_cjk_only(&el.text(), 80))
+        .filter(|text| !text.is_empty())
+        .take(8)
+        .collect();
+    format!("forms={form_names:?} inputs={input_keys:?} markers={markers:?} cjk_text={headings:?}")
 }
 
 fn describe_redirect_target(base_url: &str, status: u16, location: Option<&str>) -> String {
@@ -1213,6 +1245,7 @@ mod tests {
     fn describe_unexpected_auth_page_summarizes_structure_without_leaking_values() {
         let html = r#"
             <html><body>
+                <h3>验证失败。测试原因 SECRET12345 user@example.com</h3>
                 <p>SECRET_USER_PII_DO_NOT_LEAK 验证失败，请检查安全风险</p>
                 <form name="Login" action="/am/UI/Login">
                     <input type="hidden" name="IDToken1" value="SECRET_VALUE_12345">
@@ -1233,8 +1266,11 @@ mod tests {
             summary.contains("验证失败") && summary.contains("安全") && summary.contains("风险"),
             "summary={summary}"
         );
+        assert!(summary.contains("验证失败。测试原因"), "summary={summary}");
         assert!(
-            !summary.contains("SECRET_"),
+            !summary.contains("SECRET")
+                && !summary.contains("12345")
+                && !summary.contains("example"),
             "summary leaked value: {summary}"
         );
     }
