@@ -512,20 +512,6 @@
       "source": "https://crates.io/crates/bytes/1.12.2"
     },
     {
-      "path": "assets/licenses/Rust/camino-1.2.6/LICENSE-APACHE",
-      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-      "component": "camino",
-      "version": "1.2.6",
-      "source": "https://crates.io/crates/camino/1.2.6"
-    },
-    {
-      "path": "assets/licenses/Rust/camino-1.2.6/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "camino",
-      "version": "1.2.6",
-      "source": "https://crates.io/crates/camino/1.2.6"
-    },
-    {
       "path": "assets/licenses/Rust/cfg-if-1.0.5/LICENSE-APACHE",
       "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "component": "cfg-if",
@@ -596,20 +582,6 @@
       "source": "https://crates.io/crates/digest/0.10.7"
     },
     {
-      "path": "assets/licenses/Rust/displaydoc-0.2.7/LICENSE-APACHE",
-      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-      "component": "displaydoc",
-      "version": "0.2.7",
-      "source": "https://crates.io/crates/displaydoc/0.2.7"
-    },
-    {
-      "path": "assets/licenses/Rust/displaydoc-0.2.7/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "displaydoc",
-      "version": "0.2.7",
-      "source": "https://crates.io/crates/displaydoc/0.2.7"
-    },
-    {
       "path": "assets/licenses/Rust/equivalent-1.0.3/LICENSE-APACHE",
       "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "component": "equivalent",
@@ -664,20 +636,6 @@
       "component": "form_urlencoded",
       "version": "1.2.3",
       "source": "https://crates.io/crates/form_urlencoded/1.2.3"
-    },
-    {
-      "path": "assets/licenses/Rust/fs-err-2.11.0/LICENSE-APACHE",
-      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-      "component": "fs-err",
-      "version": "2.11.0",
-      "source": "https://crates.io/crates/fs-err/2.11.0"
-    },
-    {
-      "path": "assets/licenses/Rust/fs-err-2.11.0/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "fs-err",
-      "version": "2.11.0",
-      "source": "https://crates.io/crates/fs-err/2.11.0"
     },
     {
       "path": "assets/licenses/Rust/futures-channel-0.3.34/LICENSE-APACHE",
@@ -1303,34 +1261,6 @@
       "source": "https://crates.io/crates/precomputed-hash/0.1.1"
     },
     {
-      "path": "assets/licenses/Rust/proc-macro2-1.0.107/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "component": "proc-macro2",
-      "version": "1.0.107",
-      "source": "https://crates.io/crates/proc-macro2/1.0.107"
-    },
-    {
-      "path": "assets/licenses/Rust/proc-macro2-1.0.107/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "proc-macro2",
-      "version": "1.0.107",
-      "source": "https://crates.io/crates/proc-macro2/1.0.107"
-    },
-    {
-      "path": "assets/licenses/Rust/quote-1.0.47/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "component": "quote",
-      "version": "1.0.47",
-      "source": "https://crates.io/crates/quote/1.0.47"
-    },
-    {
-      "path": "assets/licenses/Rust/quote-1.0.47/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "quote",
-      "version": "1.0.47",
-      "source": "https://crates.io/crates/quote/1.0.47"
-    },
-    {
       "path": "assets/licenses/Rust/regex-1.13.2/LICENSE-APACHE",
       "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "component": "regex",
@@ -1534,20 +1464,6 @@
       "source": "https://crates.io/crates/serde_core/1.0.229"
     },
     {
-      "path": "assets/licenses/Rust/serde_derive-1.0.229/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "component": "serde_derive",
-      "version": "1.0.229",
-      "source": "https://crates.io/crates/serde_derive/1.0.229"
-    },
-    {
-      "path": "assets/licenses/Rust/serde_derive-1.0.229/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "serde_derive",
-      "version": "1.0.229",
-      "source": "https://crates.io/crates/serde_derive/1.0.229"
-    },
-    {
       "path": "assets/licenses/Rust/serde_json-1.0.154/LICENSE-APACHE",
       "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
       "component": "serde_json",
@@ -1588,13 +1504,6 @@
       "component": "sha2",
       "version": "0.10.9",
       "source": "https://crates.io/crates/sha2/0.10.9"
-    },
-    {
-      "path": "assets/licenses/Rust/siphasher-0.3.11/COPYING",
-      "sha256": "306b56d1a86d1ff32cffdf3bd26d809354f7f06bcc8c4c1697fcb5e28aeedb7a",
-      "component": "siphasher",
-      "version": "0.3.11",
-      "source": "https://crates.io/crates/siphasher/0.3.11"
     },
     {
       "path": "assets/licenses/Rust/siphasher-1.0.4/COPYING",
@@ -1702,46 +1611,11 @@
       "source": "https://crates.io/crates/subtle/2.6.1"
     },
     {
-      "path": "assets/licenses/Rust/syn-2.0.119/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "component": "syn",
-      "version": "2.0.119",
-      "source": "https://crates.io/crates/syn/2.0.119"
-    },
-    {
-      "path": "assets/licenses/Rust/syn-2.0.119/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "syn",
-      "version": "2.0.119",
-      "source": "https://crates.io/crates/syn/2.0.119"
-    },
-    {
-      "path": "assets/licenses/Rust/syn-3.0.10/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "component": "syn",
-      "version": "3.0.10",
-      "source": "https://crates.io/crates/syn/3.0.10"
-    },
-    {
-      "path": "assets/licenses/Rust/syn-3.0.10/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "syn",
-      "version": "3.0.10",
-      "source": "https://crates.io/crates/syn/3.0.10"
-    },
-    {
       "path": "assets/licenses/Rust/sync_wrapper-1.0.2/LICENSE",
       "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
       "component": "sync_wrapper",
       "version": "1.0.2",
       "source": "https://crates.io/crates/sync_wrapper/1.0.2"
-    },
-    {
-      "path": "assets/licenses/Rust/synstructure-0.14.0/LICENSE",
-      "sha256": "219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59",
-      "component": "synstructure",
-      "version": "0.14.0",
-      "source": "https://crates.io/crates/synstructure/0.14.0"
     },
     {
       "path": "assets/licenses/Rust/tempfile-3.27.0/LICENSE-APACHE",
@@ -1798,20 +1672,6 @@
       "component": "tokio-rustls",
       "version": "0.26.6",
       "source": "https://crates.io/crates/tokio-rustls/0.26.6"
-    },
-    {
-      "path": "assets/licenses/Rust/toml-0.5.11/LICENSE-APACHE",
-      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-      "component": "toml",
-      "version": "0.5.11",
-      "source": "https://crates.io/crates/toml/0.5.11"
-    },
-    {
-      "path": "assets/licenses/Rust/toml-0.5.11/LICENSE-MIT",
-      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-      "component": "toml",
-      "version": "0.5.11",
-      "source": "https://crates.io/crates/toml/0.5.11"
     },
     {
       "path": "assets/licenses/Rust/tower-0.5.3/LICENSE",
@@ -1882,27 +1742,6 @@
       "component": "typenum",
       "version": "1.20.1",
       "source": "https://crates.io/crates/typenum/1.20.1"
-    },
-    {
-      "path": "assets/licenses/Rust/unicode-ident-1.0.27/LICENSE-APACHE",
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-      "component": "unicode-ident",
-      "version": "1.0.27",
-      "source": "https://crates.io/crates/unicode-ident/1.0.27"
-    },
-    {
-      "path": "assets/licenses/Rust/unicode-ident-1.0.27/LICENSE-MIT",
-      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-      "component": "unicode-ident",
-      "version": "1.0.27",
-      "source": "https://crates.io/crates/unicode-ident/1.0.27"
-    },
-    {
-      "path": "assets/licenses/Rust/unicode-ident-1.0.27/LICENSE-UNICODE",
-      "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1",
-      "component": "unicode-ident",
-      "version": "1.0.27",
-      "source": "https://crates.io/crates/unicode-ident/1.0.27"
     },
     {
       "path": "assets/licenses/Rust/untrusted-0.9.0/LICENSE.txt",
@@ -1996,34 +1835,6 @@
       "source": "https://crates.io/crates/webpki-roots/1.0.12"
     },
     {
-      "path": "assets/licenses/Rust/windows-link-0.2.1/license-apache-2.0",
-      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b",
-      "component": "windows-link",
-      "version": "0.2.1",
-      "source": "https://crates.io/crates/windows-link/0.2.1"
-    },
-    {
-      "path": "assets/licenses/Rust/windows-link-0.2.1/license-mit",
-      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
-      "component": "windows-link",
-      "version": "0.2.1",
-      "source": "https://crates.io/crates/windows-link/0.2.1"
-    },
-    {
-      "path": "assets/licenses/Rust/windows-sys-0.61.2/license-apache-2.0",
-      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b",
-      "component": "windows-sys",
-      "version": "0.61.2",
-      "source": "https://crates.io/crates/windows-sys/0.61.2"
-    },
-    {
-      "path": "assets/licenses/Rust/windows-sys-0.61.2/license-mit",
-      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
-      "component": "windows-sys",
-      "version": "0.61.2",
-      "source": "https://crates.io/crates/windows-sys/0.61.2"
-    },
-    {
       "path": "assets/licenses/Rust/writeable-0.6.4/LICENSE",
       "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
       "component": "writeable",
@@ -2038,25 +1849,11 @@
       "source": "https://crates.io/crates/yoke/0.8.4"
     },
     {
-      "path": "assets/licenses/Rust/yoke-derive-0.8.4/LICENSE",
-      "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
-      "component": "yoke-derive",
-      "version": "0.8.4",
-      "source": "https://crates.io/crates/yoke-derive/0.8.4"
-    },
-    {
       "path": "assets/licenses/Rust/zerofrom-0.1.8/LICENSE",
       "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
       "component": "zerofrom",
       "version": "0.1.8",
       "source": "https://crates.io/crates/zerofrom/0.1.8"
-    },
-    {
-      "path": "assets/licenses/Rust/zerofrom-derive-0.1.8/LICENSE",
-      "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
-      "component": "zerofrom-derive",
-      "version": "0.1.8",
-      "source": "https://crates.io/crates/zerofrom-derive/0.1.8"
     },
     {
       "path": "assets/licenses/Rust/zeroize-1.9.2/LICENSE-APACHE",
@@ -2085,13 +1882,6 @@
       "component": "zerovec",
       "version": "0.11.9",
       "source": "https://crates.io/crates/zerovec/0.11.9"
-    },
-    {
-      "path": "assets/licenses/Rust/zerovec-derive-0.11.7/LICENSE",
-      "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
-      "component": "zerovec-derive",
-      "version": "0.11.7",
-      "source": "https://crates.io/crates/zerovec-derive/0.11.7"
     },
     {
       "path": "assets/licenses/Rust/zmij-1.0.23/LICENSE-MIT",
@@ -4027,15 +3817,6 @@
       ]
     },
     {
-      "name": "camino",
-      "version": "1.2.6",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/camino-1.2.6/LICENSE-APACHE",
-        "assets/licenses/Rust/camino-1.2.6/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "cfg-if",
       "version": "1.0.5",
       "license": "MIT OR Apache-2.0",
@@ -4088,15 +3869,6 @@
       ]
     },
     {
-      "name": "displaydoc",
-      "version": "0.2.7",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/displaydoc-0.2.7/LICENSE-APACHE",
-        "assets/licenses/Rust/displaydoc-0.2.7/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "equivalent",
       "version": "1.0.3",
       "license": "Apache-2.0 OR MIT",
@@ -4130,15 +3902,6 @@
       "license_files": [
         "assets/licenses/Rust/form_urlencoded-1.2.3/LICENSE-APACHE",
         "assets/licenses/Rust/form_urlencoded-1.2.3/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "fs-err",
-      "version": "2.11.0",
-      "license": "MIT/Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/fs-err-2.11.0/LICENSE-APACHE",
-        "assets/licenses/Rust/fs-err-2.11.0/LICENSE-MIT"
       ]
     },
     {
@@ -4602,24 +4365,6 @@
       ]
     },
     {
-      "name": "proc-macro2",
-      "version": "1.0.107",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/proc-macro2-1.0.107/LICENSE-APACHE",
-        "assets/licenses/Rust/proc-macro2-1.0.107/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "quote",
-      "version": "1.0.47",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/quote-1.0.47/LICENSE-APACHE",
-        "assets/licenses/Rust/quote-1.0.47/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "regex",
       "version": "1.13.2",
       "license": "MIT OR Apache-2.0",
@@ -4740,15 +4485,6 @@
       ]
     },
     {
-      "name": "serde_derive",
-      "version": "1.0.229",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/serde_derive-1.0.229/LICENSE-APACHE",
-        "assets/licenses/Rust/serde_derive-1.0.229/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "serde_json",
       "version": "1.0.154",
       "license": "MIT OR Apache-2.0",
@@ -4773,14 +4509,6 @@
       "license_files": [
         "assets/licenses/Rust/sha2-0.10.9/LICENSE-APACHE",
         "assets/licenses/Rust/sha2-0.10.9/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "siphasher",
-      "version": "0.3.11",
-      "license": "MIT/Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/siphasher-0.3.11/COPYING"
       ]
     },
     {
@@ -4879,37 +4607,11 @@
       ]
     },
     {
-      "name": "syn",
-      "version": "2.0.119",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/syn-2.0.119/LICENSE-APACHE",
-        "assets/licenses/Rust/syn-2.0.119/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "syn",
-      "version": "3.0.10",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/syn-3.0.10/LICENSE-APACHE",
-        "assets/licenses/Rust/syn-3.0.10/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "sync_wrapper",
       "version": "1.0.2",
       "license": "Apache-2.0",
       "license_files": [
         "assets/licenses/Rust/sync_wrapper-1.0.2/LICENSE"
-      ]
-    },
-    {
-      "name": "synstructure",
-      "version": "0.14.0",
-      "license": "MIT",
-      "license_files": [
-        "assets/licenses/Rust/synstructure-0.14.0/LICENSE"
       ]
     },
     {
@@ -4953,15 +4655,6 @@
       "license_files": [
         "assets/licenses/Rust/tokio-rustls-0.26.6/LICENSE-APACHE",
         "assets/licenses/Rust/tokio-rustls-0.26.6/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml",
-      "version": "0.5.11",
-      "license": "MIT/Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/toml-0.5.11/LICENSE-APACHE",
-        "assets/licenses/Rust/toml-0.5.11/LICENSE-MIT"
       ]
     },
     {
@@ -5031,16 +4724,6 @@
       ]
     },
     {
-      "name": "unicode-ident",
-      "version": "1.0.27",
-      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
-      "license_files": [
-        "assets/licenses/Rust/unicode-ident-1.0.27/LICENSE-APACHE",
-        "assets/licenses/Rust/unicode-ident-1.0.27/LICENSE-MIT",
-        "assets/licenses/Rust/unicode-ident-1.0.27/LICENSE-UNICODE"
-      ]
-    },
-    {
       "name": "uniffi",
       "version": "0.29.5",
       "license": "MPL-2.0",
@@ -5050,30 +4733,6 @@
     },
     {
       "name": "uniffi_core",
-      "version": "0.29.5",
-      "license": "MPL-2.0",
-      "license_files": [
-        "assets/licenses/UniFFI-MPL-2.0.txt"
-      ]
-    },
-    {
-      "name": "uniffi_internal_macros",
-      "version": "0.29.5",
-      "license": "MPL-2.0",
-      "license_files": [
-        "assets/licenses/UniFFI-MPL-2.0.txt"
-      ]
-    },
-    {
-      "name": "uniffi_macros",
-      "version": "0.29.5",
-      "license": "MPL-2.0",
-      "license_files": [
-        "assets/licenses/UniFFI-MPL-2.0.txt"
-      ]
-    },
-    {
-      "name": "uniffi_meta",
       "version": "0.29.5",
       "license": "MPL-2.0",
       "license_files": [
@@ -5151,24 +4810,6 @@
       ]
     },
     {
-      "name": "windows-link",
-      "version": "0.2.1",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/windows-link-0.2.1/license-apache-2.0",
-        "assets/licenses/Rust/windows-link-0.2.1/license-mit"
-      ]
-    },
-    {
-      "name": "windows-sys",
-      "version": "0.61.2",
-      "license": "MIT OR Apache-2.0",
-      "license_files": [
-        "assets/licenses/Rust/windows-sys-0.61.2/license-apache-2.0",
-        "assets/licenses/Rust/windows-sys-0.61.2/license-mit"
-      ]
-    },
-    {
       "name": "writeable",
       "version": "0.6.4",
       "license": "Unicode-3.0",
@@ -5185,27 +4826,11 @@
       ]
     },
     {
-      "name": "yoke-derive",
-      "version": "0.8.4",
-      "license": "Unicode-3.0",
-      "license_files": [
-        "assets/licenses/Rust/yoke-derive-0.8.4/LICENSE"
-      ]
-    },
-    {
       "name": "zerofrom",
       "version": "0.1.8",
       "license": "Unicode-3.0",
       "license_files": [
         "assets/licenses/Rust/zerofrom-0.1.8/LICENSE"
-      ]
-    },
-    {
-      "name": "zerofrom-derive",
-      "version": "0.1.8",
-      "license": "Unicode-3.0",
-      "license_files": [
-        "assets/licenses/Rust/zerofrom-derive-0.1.8/LICENSE"
       ]
     },
     {
@@ -5231,14 +4856,6 @@
       "license": "Unicode-3.0",
       "license_files": [
         "assets/licenses/Rust/zerovec-0.11.9/LICENSE"
-      ]
-    },
-    {
-      "name": "zerovec-derive",
-      "version": "0.11.7",
-      "license": "Unicode-3.0",
-      "license_files": [
-        "assets/licenses/Rust/zerovec-derive-0.11.7/LICENSE"
       ]
     },
     {

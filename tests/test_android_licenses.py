@@ -190,7 +190,7 @@ def test_reviewed_assets_keep_original_project_and_runtime_license_text():
                 "--target",
                 target,
                 "--edges",
-                "normal",
+                "normal,no-proc-macro",
                 "--prefix",
                 "none",
                 "--format",

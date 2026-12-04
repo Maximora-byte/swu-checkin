@@ -21,7 +21,6 @@ use swu_desktop::windows::{
 };
 use swu_desktop::{EntryMode, InvalidArgsError, parse_entry_args};
 use swu_platform::lock::RuntimeLock;
-use swu_platform::storage::record_run_status;
 use swu_platform::token_store::FileTokenStore;
 
 #[derive(Default)]
@@ -1134,6 +1133,7 @@ fn run_scheduled_routes_modes_and_respects_safety() {
 #[test]
 fn reads_python_compatible_dpapi_and_state_files() {
     use swu_platform::dpapi::dpapi_protect;
+    use swu_platform::storage::record_run_status;
 
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
