@@ -88,6 +88,11 @@ allow = ["MPL-2.0"]
 
 # Exact versions audited for the Slint desktop UI.
 [[licenses.exceptions]]
+name = "i-slint-backend-linuxkms"
+version = "=1.16.1"
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
 name = "i-slint-backend-selector"
 version = "=1.16.1"
 allow = ["LicenseRef-Slint-Royalty-free-2.0"]
