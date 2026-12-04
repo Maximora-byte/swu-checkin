@@ -1,6 +1,9 @@
 # Android 运行环境与历史验收
 
-本文记录 Android 移植的运行环境验证和历史验收。当前源码为 [1.1.4 手动客户端](android-client.md)，增加原创图标、浅深色卡片界面和可读的检测结果；沿用独立包名、持久签名非调试构建与完整许可核验。业务 UI 支持登录、人工验证码、加密账号、只读查询和确认后的手动签到。启动不会联网；环境检测页不接触账号或学校服务，公共 HTTPS 检查仅访问 `https://www.python.org/robots.txt`。
+> [!NOTE]
+> 本文主要记录 `0.1.x`–`1.1.x`（Chaquopy/Python）时期的运行环境与历史验收基线；自 **`2.0.0+`（当前 `2.0.1 / versionCode=12`）起，Android 已切换为 Rust UniFFI 原生绑定**（`crates/swu-android-ffi`），当前客户端说明、16 KB 对齐构建与许可清单见 **[Android 手动客户端指南](android-client.md)** 与 **[v3.0.1 发行说明](releases/v3.0.1.md)**，旧 Python 版实现归档于 `archive/python-v2.4.1` 分支及 `v2.4.1` tag。
+
+本文记录 Android 移植的运行环境验证和历史验收（原 `1.1.4` 阶段）：当时源码为 [1.1.4 手动客户端](android-client.md)，增加原创图标、浅深色卡片界面和可读的检测结果；沿用独立包名、持久签名非调试构建与完整许可核验。业务 UI 支持登录、人工验证码、加密账号、只读查询和确认后的手动签到。启动不会联网；环境检测页不接触账号或学校服务，公共 HTTPS 检查仅访问 `https://www.python.org/robots.txt`。
 
 0.1.0 功能版已通过 [PR #38](https://github.com/Maximora-byte/swu-checkin/pull/38) 合并；旧 debug 包本机/云端各 63 项及哈希见 [历史记录](android-client.md#2026-10-02-功能版验收记录)。此前 0.1.1-preview 在 API24/4 KB、API35/4 KB、API35/16 KB 模拟器各通过 20 项生产 APK 验收，共 60 项；精确包哈希、失败与重跑见 [候选验证状态](android-client.md#011-preview-候选验证状态)。0.1.2 新界面另见 [版本说明](releases/android-0.1.2-ui.md)，不沿用旧包测试数。当前正式发行说明见 [v2.4.1](releases/v2.4.1.md)，最终 APK 验收以该发布页的独立报告为准。下文四项/12 项明确属于旧环境 APK，不代表当前功能版 debug 十项或 release 九项测试。
 
@@ -20,7 +23,7 @@
 ## 边界
 
 - Kotlin + Jetpack Compose 提供手动客户端与独立环境检测页；Chaquopy 加载仓库原有 Python 核心，不复制签到逻辑
-- Android 单独固定纯 Python 运行依赖于 [`requirements-android.txt`](../android/requirements-android.txt)，包括明确打包的 tzdata；默认桌面/CLI 依赖与 uv.lock 不变
+- 历史 Chaquopy 阶段曾使用 `android/requirements-android.txt` 单独固定纯 Python 运行依赖（包括 tzdata）；自 `2.0.0+` 迁移至 Rust UniFFI 后该文件已移除，历史内容归档于 `archive/python-v2.4.1`
 - 不打包 ddddocr、Pillow、ONNX、OpenCV，不假设桌面原生 wheel 能在 Android 工作；核心依赖验证码提供器的惰性 OCR 接缝
 - 只声明 INTERNET，无位置、后台定位、闹钟、启动广播、外部存储或通知权限；无 WorkManager/自动签到
 - 禁用应用备份，测试文件位于应用 `noBackupFilesDir` 下，不写 Python 源码/解压目录

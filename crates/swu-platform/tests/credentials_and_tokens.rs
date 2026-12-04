@@ -1,7 +1,8 @@
-use std::path::PathBuf;
-use std::process::Command;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use swu_core::service::{TokenStore, TokenStoreError};
 use swu_platform::keychain::{
     ACCOUNT, KeychainBinding, KeychainError, KeychainErrorCode, MacOSKeychain, SERVICE,
@@ -9,115 +10,75 @@ use swu_platform::keychain::{
 use swu_platform::linux_creds::{format_credentials_env, quote_environment_value};
 use swu_platform::token_store::FileTokenStore;
 
-fn test_python() -> PathBuf {
-    if let Some(py) = std::env::var_os("SWU_TEST_PYTHON") {
-        return PathBuf::from(py);
+fn protect_for_platform(raw: &[u8]) -> Vec<u8> {
+    #[cfg(windows)]
+    {
+        swu_platform::dpapi::dpapi_protect(raw).unwrap()
     }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let venv_py = if cfg!(windows) {
-        root.join(".venv").join("Scripts").join("python.exe")
-    } else {
-        root.join(".venv").join("bin").join("python")
-    };
-    if venv_py.is_file() {
-        return venv_py;
+    #[cfg(not(windows))]
+    {
+        raw.to_vec()
     }
-    // Fall back to sibling main checkout .venv when running inside a fresh git worktree
-    if let Some(parent) = root.parent() {
-        let sibling = if cfg!(windows) {
-            parent
-                .join("swu-checkin")
-                .join(".venv")
-                .join("Scripts")
-                .join("python.exe")
-        } else {
-            parent
-                .join("swu-checkin")
-                .join(".venv")
-                .join("bin")
-                .join("python")
-        };
-        if sibling.is_file() {
-            return sibling;
-        }
-    }
-    PathBuf::from(if cfg!(windows) { "python" } else { "python3" })
 }
 
-fn run_python(script: &str, args: &[&str]) -> String {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let src_dir = root.join("src");
-    let output = Command::new(test_python())
-        .arg("-c")
-        .arg(script)
-        .args(args)
-        .env("PYTHONPATH", &src_dir)
-        .env("PYTHONUTF8", "1")
-        .output()
-        .expect("failed to launch python interop test helper");
-    assert!(
-        output.status.success(),
-        "python helper failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
+fn unprotect_for_platform(raw: &[u8]) -> Vec<u8> {
+    #[cfg(windows)]
+    {
+        swu_platform::dpapi::dpapi_unprotect(raw).unwrap()
+    }
+    #[cfg(not(windows))]
+    {
+        raw.to_vec()
+    }
 }
 
 #[cfg(windows)]
 #[test]
-fn dpapi_bidirectional_compatibility_with_python() {
+fn dpapi_roundtrip_and_fail_closed_without_plaintext_leak() {
     use swu_platform::dpapi::{dpapi_protect, dpapi_unprotect};
 
-    let dir = tempfile::tempdir().unwrap();
-    let py_cipher = dir.path().join("py.dpapi");
-    let rs_cipher = dir.path().join("rs.dpapi");
+    let payload = "secret-dpapi-payload-中文".as_bytes();
+    let cipher_a = dpapi_protect(payload).unwrap();
+    let cipher_b = dpapi_protect(payload).unwrap();
+    assert_ne!(cipher_a, payload);
+    assert_ne!(cipher_a, cipher_b);
+    assert_eq!(dpapi_unprotect(&cipher_a).unwrap(), payload);
+    assert_eq!(dpapi_unprotect(&cipher_b).unwrap(), payload);
 
-    // 1. Python encrypts -> Rust decrypts
-    run_python(
-        "import pathlib, sys; from swu_checkin.token_store import WindowsDpapiProtector; \
-         p = WindowsDpapiProtector().protect(b'secret-dpapi-payload-\\xe4\\xb8\\xad\\xe6\\x96\\x87'); \
-         pathlib.Path(sys.argv[1]).write_bytes(p)",
-        &[py_cipher.to_str().unwrap()],
-    );
-    let cipher_bytes = std::fs::read(&py_cipher).unwrap();
-    let plain = dpapi_unprotect(&cipher_bytes).unwrap();
-    assert_eq!(plain, "secret-dpapi-payload-中文".as_bytes());
-
-    // 2. Rust encrypts -> Python decrypts
-    let rust_protected = dpapi_protect("rust-secret-数据".as_bytes()).unwrap();
-    assert_ne!(rust_protected, "rust-secret-数据".as_bytes());
-    std::fs::write(&rs_cipher, &rust_protected).unwrap();
-    let py_plain = run_python(
-        "import pathlib, sys; from swu_checkin.token_store import WindowsDpapiProtector; \
-         raw = pathlib.Path(sys.argv[1]).read_bytes(); \
-         print(WindowsDpapiProtector().unprotect(raw).decode('utf-8'), end='')",
-        &[rs_cipher.to_str().unwrap()],
-    );
-    assert_eq!(py_plain, "rust-secret-数据");
-
-    // 3. Corrupted bytes fail closed without leaking plaintext
     let err = dpapi_unprotect(b"not-valid-dpapi-blob").unwrap_err();
     assert!(!format!("{err} {err:?}").contains("not-valid-dpapi-blob"));
 }
 
 #[test]
-fn file_token_store_bidirectional_compatibility_with_python() {
+fn file_token_store_canonical_schema_and_golden_compat() {
     let dir = tempfile::tempdir().unwrap();
     let cache_path = dir.path().join("auth-token-cache");
-
-    // 1. Rust saves -> Python loads
     let store = FileTokenStore::new(&cache_path);
+
+    // 1. Frozen Python v2.4.1 schema fixture loads cleanly in Rust.
+    let legacy_key = format!("{:x}", Sha256::digest(b"20260000001"));
+    let legacy_json = json!({
+        "version": 1,
+        "username_key": legacy_key,
+        "token": "legacy-bearer-token",
+        "student_id": "20260000001",
+    });
+    std::fs::write(
+        &cache_path,
+        protect_for_platform(&serde_json::to_vec(&legacy_json).unwrap()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cache_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let loaded = store.get("20260000001").unwrap().unwrap();
+    assert_eq!(loaded.token, "legacy-bearer-token");
+    assert_eq!(loaded.student_id, "20260000001");
+    assert!(store.get("20260000000").unwrap().is_none());
+
+    // 2. Rust save produces exact canonical schema, 0600 mode on Unix, and round-trips cleanly.
     store
         .save("20260000000", "rust-bearer-token", "20260000000")
         .unwrap();
@@ -129,37 +90,42 @@ fn file_token_store_bidirectional_compatibility_with_python() {
             0o600
         );
     }
-    let out = run_python(
-        "import json, pathlib, sys; from swu_checkin.token_store import TokenStore; \
-         rec = TokenStore(pathlib.Path(sys.argv[1])).get(sys.argv[2]); \
-         print(json.dumps({'token': rec.token, 'student_id': rec.student_id}), end='')",
-        &[cache_path.to_str().unwrap(), "20260000000"],
+    let raw = unprotect_for_platform(&std::fs::read(&cache_path).unwrap());
+    let parsed: Value = serde_json::from_slice(&raw).unwrap();
+    let keys: BTreeSet<&str> = parsed
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["version", "username_key", "token", "student_id"])
     );
-    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(
+        parsed["username_key"],
+        format!("{:x}", Sha256::digest(b"20260000000"))
+    );
     assert_eq!(parsed["token"], "rust-bearer-token");
     assert_eq!(parsed["student_id"], "20260000000");
 
-    // 2. Python saves -> Rust loads
-    run_python(
-        "import pathlib, sys; from swu_checkin.token_store import TokenStore; \
-         TokenStore(pathlib.Path(sys.argv[1])).save(sys.argv[2], sys.argv[3], sys.argv[4])",
-        &[
-            cache_path.to_str().unwrap(),
-            "20260000001",
-            "python-bearer-token",
-            "20260000001",
-        ],
-    );
-    assert!(store.get("20260000000").unwrap().is_none());
-    let loaded = store.get("20260000001").unwrap().unwrap();
-    assert_eq!(loaded.token, "python-bearer-token");
-    assert_eq!(loaded.student_id, "20260000001");
+    let reloaded = store.get("20260000000").unwrap().unwrap();
+    assert_eq!(reloaded.token, "rust-bearer-token");
+    assert_eq!(reloaded.student_id, "20260000000");
 
-    // 3. Delete ignores non-matching user and removes matching user
+    // 3. Delete ignores non-matching user and removes matching user.
     store.delete("other-user").unwrap();
     assert!(cache_path.exists());
-    store.delete("20260000001").unwrap();
+    store.delete("20260000000").unwrap();
     assert!(!cache_path.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "disposable macOS CI runner only"]
+fn macos_keychain_ci_smoke() {
+    swu_platform::keychain::run_ci_keychain_smoke().unwrap();
 }
 
 #[test]

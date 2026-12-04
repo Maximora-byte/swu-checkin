@@ -9,13 +9,13 @@ Type=oneshot
 DynamicUser=yes
 User=swu-checkin-notify
 SupplementaryGroups=swu-checkin
-WorkingDirectory=/opt/swu-checkin
+WorkingDirectory=/opt/swu-checkin-rust
 EnvironmentFile=/etc/swu-checkin/notify.env
 Environment=TZ=Asia/Shanghai
 Environment=SWUDK_STATE_DIR=/var/lib/swu-checkin
 Environment=SWUDK_NOTIFY_CHANNEL=telegram
 Environment=SWUDK_NOTIFY_STATE_DIR=/var/lib/swu-checkin-notify
-ExecStart=/opt/swu-checkin/.venv/bin/swu-checkin-notify
+ExecStart=/opt/swu-checkin-rust/bin/swu-checkin-notify
 StateDirectory=swu-checkin-notify
 StateDirectoryMode=0700
 UMask=0077

@@ -34,7 +34,7 @@
 
 ## 版本与下载
 
-当前源码与最新正式版为 **`v3.0.1 · MatchAll`**（Android **`2.0.1 / versionCode=12`**），下载见 **[Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest)**，完整变更与修复细节见 **[v3.0.1 发布说明](docs/releases/v3.0.1.md)** 与 [v3.0.0 发布说明](docs/releases/v3.0.0.md)。历史 `v2.4.1`（末代 Python 正式版）与 `rust-v2.4.1-pre.1` 保留原样作为参考/回滚归档。
+当前源码与最新正式版为 **`v3.0.1 · MatchAll`**（Android **`2.0.1 / versionCode=12`**），下载见 **[Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest)**，完整变更与修复细节见 **[v3.0.1 发布说明](docs/releases/v3.0.1.md)** 与 [v3.0.0 发布说明](docs/releases/v3.0.0.md)。末代 Python 实现与历史脚本已归档至分支 `archive/python-v2.4.1` 与标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)（连同 `rust-v2.4.1-pre.1` 作为历史/回滚归档保留）。
 
 | 平台 | 推荐下载文件名 | 说明 |
 | --- | --- | --- |
@@ -102,15 +102,16 @@ swu-checkin probe --json   # probe 的 schema v1 JSON，不提交签到
 # 1. Rust 工作区校验（MSRV 1.89）
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo test --locked --workspace --all-targets
+cargo +1.89.0 check --locked --workspace
 cargo deny --frozen check
 
-# 2. Python 测试与契约对照门禁（uv 0.12.15 + Python 3.13）
+# 2. CI / 发布工具与多语言回归测试（uv 0.12.15 + Python 3.13）
 uv sync --locked --all-groups --python 3.13
 uv run --locked pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked mypy src/swu_checkin scripts/release/stage_rust_assets.py tests/test_rust_release_staging.py
+uv run --locked mypy scripts/release/stage_rust_assets.py scripts/release/verify_release_tag.py scripts/rust/prepare_ocr_assets.py tests/test_rust_release_staging.py
 uv lock --check
 ```
 

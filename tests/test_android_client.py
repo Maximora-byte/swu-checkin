@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from swu_checkin.runtime_lock import RuntimeLock
-
 ROOT = Path(__file__).resolve().parents[1]
 USER = "synthetic-user"
 SECRET = "synthetic-password"
@@ -168,8 +166,51 @@ def test_cached_token_cannot_cross_account_or_credential_change(adapter):
 
 def test_cross_process_ownership_blocks_operation(adapter):
     client, _broker, lock_path, ffi = adapter
-    with RuntimeLock(lock_path):
+    ffi_dir = str(Path(ffi.__file__).resolve().parent)
+    helper = (
+        "import sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import swu_android_ffi as ffi\n"
+        "assert ffi.debug_lock_hold(sys.argv[2])\n"
+        "print('LOCKED', flush=True)\n"
+        "sys.stdin.readline()\n"
+        "ffi.debug_lock_release()\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", helper, ffi_dir, lock_path],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    stderr_output = ""
+    try:
+        assert proc.stdout is not None and proc.stdin is not None
+        ready = proc.stdout.readline().strip()
+        if ready != "LOCKED":
+            stderr_output = proc.stderr.read() if proc.stderr is not None else ""
+        assert ready == "LOCKED", stderr_output
         assert run(client, "checkin", True)["error"] == "busy"
+    finally:
+        if proc.stdin is not None:
+            try:
+                proc.stdin.write("\n")
+                proc.stdin.flush()
+            except OSError:
+                pass
+            proc.stdin.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            if not stderr_output:
+                stderr_output = proc.stderr.read()
+            proc.stderr.close()
+    assert proc.returncode == 0, stderr_output
     assert client.synthetic_submissions() == 0
 
     assert ffi.debug_lock_hold(lock_path)

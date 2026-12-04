@@ -1,8 +1,11 @@
-# Windows 脚本部署（Python / uv）
+# Windows 脚本部署（Python / uv，已归档）
 
-本页介绍 `scripts/windows/install.ps1` 的脚本部署，**不是**独立 EXE 安装包。想双击中文窗口的用户请看 [Windows 桌面版](windows-desktop.md)。两种方式共用业务核心，但凭据格式、安装器和任务不同，不能混用。
+> [!NOTE]
+> **归档说明**：`v3.0.0+` 已全面切换为独立原生 Rust 应用，原 Python 业务代码及 `scripts/windows/install.ps1` 等旧脚本已从 `main` 移除，并完整归档在分支 `archive/python-v2.4.1` 与标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。新部署与日常使用请改用 **[Windows 桌面版指南](windows-desktop.md)** 或 **[Windows 免安装版指南](windows-portable.md)**（可直接保留并迁移既有 `v2.4.1` 数据目录）。
 
-本文以所在源码 commit 为准。当前项目版本为 **2.4.1**，下载见 [v2.4.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)；部署时使用同一 tag 的代码、文档与锁文件。版本范围见 [发行说明](releases/v2.4.1.md)。
+以下保留 `v2.4.1` 时期的脚本说明供历史参考：本页介绍 `archive/python-v2.4.1` 分支中 `scripts/windows/install.ps1` 的脚本部署，**不是**独立 EXE 安装包。想双击中文窗口的用户请看 [Windows 桌面版](windows-desktop.md)。两种方式共用业务核心，但凭据格式、安装器和任务不同，不能混用。
+
+原 `v2.4.1` 发行归档见 [v2.4.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1) 与 [发行说明](releases/v2.4.1.md)。如需运行旧脚本，请先切换到对应 `v2.4.1` tag 或 `archive/python-v2.4.1` 分支并核对当时锁文件。
 
 | 项目 | 本页脚本部署 | 桌面版 |
 | --- | --- | --- |

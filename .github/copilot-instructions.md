@@ -3,10 +3,10 @@
 Read the nearest AGENTS.md and existing contribution instructions before edits. Keep one focused branch and PR; preserve existing behavior, licences and owner labels.
 
 ## Repository context
-Python SWU check-in client with desktop and Android packages. Preserve fork attribution, DPAPI/file permissions, cross-process locks and user-triggered network operations.
+Rust SWU check-in workspace (CLI, Slint desktop, UniFFI Android) with lightweight Python release/CI tooling. Preserve fork attribution, DPAPI/Keychain/file permissions, cross-process locks and user-triggered network operations.
 
 ## Validation
-uv sync --locked --all-groups --python 3.13; uv run --locked pytest -q; uv run --locked ruff check .; uv run --locked ruff format --check .; uv run --locked mypy src/swu_checkin; uv lock --check. POSIX integration checks need Linux.
+cargo fmt --all -- --check; cargo clippy --locked --workspace --all-targets -- -D warnings; cargo test --locked --workspace --all-targets; cargo +1.89.0 check --locked --workspace; uv sync --locked --all-groups --python 3.13; uv run --locked pytest -q; uv run --locked ruff check .; uv run --locked ruff format --check .; uv run --locked mypy scripts/release/stage_rust_assets.py scripts/release/verify_release_tag.py scripts/rust/prepare_ocr_assets.py tests/test_rust_release_staging.py; uv lock --check. POSIX integration checks need Linux.
 Use existing tests once, selecting affected components. Report actual commands, failures and unavailable checks. Add regression tests for changed behavior or security boundaries, not documentation-only changes. Retain lockfiles and existing CI gates.
 
 ## Credentials and operations
