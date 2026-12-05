@@ -724,6 +724,14 @@ impl WindowsBackend {
         Ok(self.schedule_mode()?.is_some())
     }
 
+    pub fn has_cached_token(&self, username: &str) -> bool {
+        self.operations.has_cached_token(username)
+    }
+
+    pub fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        self.operations.import_auth_token(username, token)
+    }
+
     pub fn diagnose(&self, username: &str, password: &str) -> bool {
         match &self.diagnose_override {
             Some(hook) => hook(username, password),

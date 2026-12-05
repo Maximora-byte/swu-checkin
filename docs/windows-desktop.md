@@ -8,6 +8,8 @@ Windows x64 桌面版由 MatchAll 维护，项目当前正式版本 **3.0.1**；
 
 ## 面向使用者
 
+在包含此功能的构建中，可先填写学号，再选择「导入授权令牌…」并粘贴自己已获授权的 `fighter-auth-token`。服务器核验学号一致后，应用将令牌写入当前 Windows 用户的 DPAPI 保护缓存。随后可留空密码执行只读检测和诊断。导入本身不执行签到。
+
 安装程序文件为 `SWUCheckin-3.0.1-win-x64-Setup.exe`。从本仓库 Releases 核对资产和 `SHA256SUMS.txt` 后安装，并从开始菜单打开 **SWU Checkin**；开发者显示为 **MatchAll**。无需另装 Python、uv 或 OCR 模型。支持目标为 Windows 10/11 x64，其他架构未验收。GitHub 自动生成的源码 ZIP 不是安装包。
 
 - 默认安装到 `%LOCALAPPDATA%\Programs\SWUCheckin`，仅当前用户可用，无需管理员权限

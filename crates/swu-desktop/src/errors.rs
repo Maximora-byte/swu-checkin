@@ -32,10 +32,12 @@ pub enum DesktopErrorCode {
     TaskStateUncertain,
     TaskQueryFailed,
     TaskCreateFailed,
+    SessionImportRejected,
+    SessionStoreFailed,
 }
 
 impl DesktopErrorCode {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::MacosRequired,
         Self::KeychainUnavailable,
         Self::KeychainCancelled,
@@ -64,6 +66,8 @@ impl DesktopErrorCode {
         Self::TaskStateUncertain,
         Self::TaskQueryFailed,
         Self::TaskCreateFailed,
+        Self::SessionImportRejected,
+        Self::SessionStoreFailed,
     ];
 
     pub const fn code(self) -> &'static str {
@@ -96,6 +100,8 @@ impl DesktopErrorCode {
             Self::TaskStateUncertain => "task_state_uncertain",
             Self::TaskQueryFailed => "task_query_failed",
             Self::TaskCreateFailed => "task_create_failed",
+            Self::SessionImportRejected => "session_import_rejected",
+            Self::SessionStoreFailed => "session_store_failed",
         }
     }
 
@@ -137,6 +143,8 @@ impl DesktopErrorCode {
             }
             Self::TaskQueryFailed => "无法确认计划任务状态",
             Self::TaskCreateFailed => "计划任务创建失败，请检查当前用户的任务计划权限。",
+            Self::SessionImportRejected => "认证令牌验证失败。请确认令牌有效且属于所填学号。",
+            Self::SessionStoreFailed => "已验证学号，但无法安全保存认证令牌。",
         }
     }
 }

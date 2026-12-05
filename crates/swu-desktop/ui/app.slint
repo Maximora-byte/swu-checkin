@@ -18,6 +18,7 @@ export enum DialogKind {
     confirm-checkin,
     confirm-schedule,
     confirm-delete-credentials,
+    import-token,
     notice,
     about,
 }
@@ -42,6 +43,7 @@ export component AppWindow inherits Window {
 
     in-out property <string> username: "";
     in-out property <string> password: "";
+    in-out property <string> token-input: "";
     in-out property <bool> reveal-password: false;
     in-out property <bool> busy: false;
     in-out property <string> status-pill-text: "就绪（未联网）";
@@ -60,6 +62,8 @@ export component AppWindow inherits Window {
     in-out property <string> dialog-confirm-label: "确认";
     in-out property <string> dialog-cancel-label: "否（取消）";
 
+    callback import-token-requested();
+    callback import-token-confirmed();
     callback save-credentials-clicked();
     callback load-credentials-clicked();
     callback delete-credentials-requested();
@@ -109,12 +113,26 @@ export component AppWindow inherits Window {
         root.active-dialog = DialogKind.confirm-delete-credentials;
     }
 
+    public function open-import-token() {
+        if (root.main-controls-enabled) {
+            root.token-input = "";
+            root.dialog-title = "导入授权令牌";
+            root.dialog-body = "请使用本人账号已获授权的短期令牌。导入时会只读核对账号，令牌过期后需重新授权。";
+            root.dialog-confirm-label = "校验并导入";
+            root.dialog-cancel-label = "取消";
+            root.active-dialog = DialogKind.import-token;
+        }
+    }
+
     public function open-about() {
         root.active-dialog = DialogKind.about;
     }
 
     public function close-dialog() {
         let was = root.active-dialog;
+        if (was == DialogKind.import-token) {
+            root.token-input = "";
+        }
         root.active-dialog = DialogKind.none;
         if (was == DialogKind.confirm-schedule) {
             root.schedule-dialog-cancelled();
@@ -289,12 +307,24 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        CampusButton {
-                            text: "保存账号";
-                            kind: ButtonKind.secondary;
-                            enabled: root.main-controls-enabled;
-                            font-family: root.font-family;
-                            clicked => { root.save-credentials-clicked(); }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "保存账号";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.save-credentials-clicked(); }
+                            }
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "导入授权令牌…";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.import-token-requested(); }
+                            }
                         }
 
                         if root.explicit-credentials: HorizontalLayout {
@@ -548,7 +578,8 @@ export component AppWindow inherits Window {
 
         if root.active-dialog == DialogKind.confirm-checkin
            || root.active-dialog == DialogKind.confirm-schedule
-           || root.active-dialog == DialogKind.confirm-delete-credentials: Rectangle {
+           || root.active-dialog == DialogKind.confirm-delete-credentials
+           || root.active-dialog == DialogKind.import-token: Rectangle {
             width: min(root.width - 48px, 480px);
             height: confirm-layout.preferred-height;
             x: (parent.width - self.width) / 2;
@@ -559,7 +590,9 @@ export component AppWindow inherits Window {
             border-color: Theme.border;
 
             init => {
-                confirm-cancel-btn.focus();
+                if (root.active-dialog != DialogKind.import-token) {
+                    confirm-cancel-btn.focus();
+                }
             }
 
             FocusScope {
@@ -590,6 +623,34 @@ export component AppWindow inherits Window {
                         font-size: 13px;
                         wrap: word-wrap;
                     }
+                    if root.active-dialog == DialogKind.import-token: Rectangle {
+                        height: 38px;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-radius: 5px;
+                        border-color: token-edit.has-focus ? Theme.primary : Theme.border;
+
+                        init => { token-edit.focus(); }
+                        token-edit := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            single-line: true;
+                            input-type: InputType.password;
+                            accessible-label: "短期授权令牌";
+                            accessible-value: "";
+                            font-family: root.font-family;
+                            color: Theme.text;
+                            text <=> root.token-input;
+                            enabled: !root.busy;
+                            accepted => {
+                                if (!root.busy && root.token-input != "") {
+                                    root.import-token-confirmed();
+                                }
+                            }
+                        }
+                    }
                     HorizontalLayout {
                         alignment: end;
                         spacing: 10px;
@@ -601,10 +662,15 @@ export component AppWindow inherits Window {
                         }
                         CampusButton {
                             text: root.dialog-confirm-label;
-                            kind: ButtonKind.caution;
+                            enabled: root.active-dialog != DialogKind.import-token || (!root.busy && root.token-input != "");
+                            kind: root.active-dialog == DialogKind.import-token ? ButtonKind.primary : ButtonKind.caution;
                             font-family: root.font-family;
                             clicked => {
                                 let kind = root.active-dialog;
+                                if (kind == DialogKind.import-token) {
+                                    root.import-token-confirmed();
+                                    return;
+                                }
                                 root.active-dialog = DialogKind.none;
                                 if (kind == DialogKind.confirm-checkin) {
                                     root.checkin-confirmed();

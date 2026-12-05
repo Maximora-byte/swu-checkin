@@ -298,8 +298,7 @@ fn xml_all_tag_texts(xml: &str, tag: &str) -> Vec<String> {
 }
 
 #[test]
-fn error_vocabulary_matches_python_all_28_codes() {
-    assert_eq!(DesktopErrorCode::ALL.len(), 28);
+fn error_vocabulary_is_closed_and_preserves_legacy_messages() {
     let expected = [
         (
             DesktopErrorCode::MacosRequired,
@@ -441,7 +440,21 @@ fn error_vocabulary_matches_python_all_28_codes() {
             "task_create_failed",
             "计划任务创建失败，请检查当前用户的任务计划权限。",
         ),
+        (
+            DesktopErrorCode::SessionImportRejected,
+            "session_import_rejected",
+            "认证令牌验证失败。请确认令牌有效且属于所填学号。",
+        ),
+        (
+            DesktopErrorCode::SessionStoreFailed,
+            "session_store_failed",
+            "已验证学号，但无法安全保存认证令牌。",
+        ),
     ];
+    assert_eq!(
+        DesktopErrorCode::ALL,
+        expected.map(|(variant, _, _)| variant)
+    );
     for (variant, code, msg) in expected {
         assert_eq!(variant.code(), code);
         assert_eq!(variant.message(), msg);

@@ -31,6 +31,7 @@ pub struct PlatformCapabilities {
     pub font_family: &'static str,
     pub credential_notice: &'static str,
     pub saved_notice: &'static str,
+    pub imported_notice: &'static str,
 }
 
 impl PlatformCapabilities {
@@ -41,6 +42,7 @@ impl PlatformCapabilities {
             font_family: "Microsoft YaHei UI",
             credential_notice: "只有点击“保存账号”才会保存；使用 Windows 当前用户加密保护。",
             saved_notice: "账号已由 Windows 当前用户加密保存；尚未验证登录。",
+            imported_notice: "令牌已验证，并已保存至 Windows 当前用户的受保护缓存。",
         }
     }
 
@@ -51,6 +53,7 @@ impl PlatformCapabilities {
             font_family: "PingFang SC",
             credential_notice: "账号默认仅在内存中；只有点击“保存账号”才存入 macOS 钥匙串。令牌仅保存在本次窗口内存。",
             saved_notice: "账号已保存到 macOS 钥匙串；尚未验证登录。",
+            imported_notice: "令牌已验证，可在本次窗口内使用。",
         }
     }
 
@@ -67,6 +70,8 @@ pub trait DesktopBackendApi: Send + Sync {
     fn load_credentials(&self) -> Result<Option<(String, String)>, DesktopError>;
     fn save_credentials(&self, username: &str, password: &str) -> Result<(), DesktopError>;
     fn delete_credentials(&self) -> Result<(), DesktopError>;
+    fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError>;
+    fn has_cached_token(&self, username: &str) -> bool;
     fn diagnose(&self, username: &str, password: &str) -> bool;
     fn probe(&self, username: &str, password: &str) -> CheckinResult;
     fn check_in(&self, username: &str, password: &str) -> Result<CheckinResult, OperationError>;
@@ -77,6 +82,14 @@ pub trait DesktopBackendApi: Send + Sync {
 }
 
 impl DesktopBackendApi for WindowsBackend {
+    fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        self.import_auth_token(username, token)
+    }
+
+    fn has_cached_token(&self, username: &str) -> bool {
+        self.has_cached_token(username)
+    }
+
     fn load_credentials(&self) -> Result<Option<(String, String)>, DesktopError> {
         self.load_credentials()
     }
@@ -119,6 +132,14 @@ impl DesktopBackendApi for WindowsBackend {
 }
 
 impl DesktopBackendApi for MacOSBackend {
+    fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        self.import_auth_token(username, token)
+    }
+
+    fn has_cached_token(&self, username: &str) -> bool {
+        self.has_cached_token(username)
+    }
+
     fn load_credentials(&self) -> Result<Option<(String, String)>, DesktopError> {
         self.load_credentials()
     }
@@ -359,6 +380,23 @@ impl UiContext {
         }
     }
 
+    fn validated_username(&self) -> Option<String> {
+        let win = self.window.upgrade()?;
+        let username = win.get_username().trim().to_owned();
+        if username.is_empty() {
+            win.invoke_open_notice("请填写学号".into(), "请先在账号栏填写本人的学号。".into());
+            return None;
+        }
+        Some(username)
+    }
+
+    fn readonly_inputs(&self) -> Option<(String, String)> {
+        Some((
+            self.validated_username()?,
+            self.window.upgrade()?.get_password().to_string(),
+        ))
+    }
+
     fn validated_credentials(&self) -> Option<(String, String)> {
         let win = self.window.upgrade()?;
         let username = win.get_username().trim().to_owned();
@@ -537,6 +575,20 @@ impl UiContext {
     }
 }
 
+fn require_readonly_session(
+    backend: &dyn DesktopBackendApi,
+    username: &str,
+    password: &str,
+) -> Result<(), OperationFailure> {
+    if !password.is_empty() || backend.has_cached_token(username) {
+        Ok(())
+    } else {
+        Err(OperationFailure::FixedMessage(
+            "请输入密码，或先为当前学号导入已授权的令牌。",
+        ))
+    }
+}
+
 pub fn bind_app_window(
     window: &AppWindow,
     backend: Arc<dyn DesktopBackendApi>,
@@ -573,8 +625,57 @@ pub fn bind_app_window(
             }
             CloseRequestResponse::KeepWindowShown
         } else {
+            if let Some(win) = weak_close.upgrade()
+                && win.get_active_dialog() == DialogKind::ImportToken
+            {
+                win.invoke_close_dialog();
+            }
             CloseRequestResponse::HideWindow
         }
+    });
+
+    let c = ctx.clone();
+    window.on_import_token_requested(move || {
+        let Some(win) = c.window.upgrade() else {
+            return;
+        };
+        if !c.controller.is_busy()
+            && win.get_active_dialog() == DialogKind::None
+            && c.validated_username().is_some()
+        {
+            win.invoke_open_import_token();
+        }
+    });
+    let c = ctx.clone();
+    window.on_import_token_confirmed(move || {
+        let Some(win) = c.window.upgrade() else {
+            return;
+        };
+        if win.get_active_dialog() != DialogKind::ImportToken {
+            return;
+        }
+        let token = win.get_token_input().to_string();
+        win.set_token_input("".into());
+        win.invoke_close_dialog();
+        if c.controller.is_busy() {
+            return;
+        }
+        let Some(username) = c.validated_username() else {
+            return;
+        };
+        if token.is_empty() {
+            win.invoke_open_notice("未导入令牌".into(), "请输入本人已授权的令牌。".into());
+            return;
+        }
+        let notice = c.capabilities.imported_notice;
+        c.run_task(
+            "验证授权令牌",
+            move |backend| {
+                backend.import_auth_token(&username, &token)?;
+                Ok(OperationPayload::Message(notice.to_owned()))
+            },
+            |ctx, outcome| ctx.append_log(&describe_outcome(outcome)),
+        );
     });
 
     // Save credentials
@@ -666,16 +767,17 @@ pub fn bind_app_window(
         if c.controller.is_busy() {
             return;
         }
-        let Some((username, password)) = c.validated_credentials() else {
+        let Some((username, password)) = c.readonly_inputs() else {
             return;
         };
         c.run_task(
             "检测登录（只读）",
             move |backend| {
+                require_readonly_session(backend, &username, &password)?;
                 let msg = if backend.diagnose(&username, &password) {
                     "登录检测通过（未提交签到）"
                 } else {
-                    "登录检测未通过，请检查账号、密码和网络。"
+                    "登录检测未通过，请检查学号、授权状态和网络。"
                 };
                 Ok(OperationPayload::Message(msg.to_owned()))
             },
@@ -691,12 +793,13 @@ pub fn bind_app_window(
         if c.controller.is_busy() {
             return;
         }
-        let Some((username, password)) = c.validated_credentials() else {
+        let Some((username, password)) = c.readonly_inputs() else {
             return;
         };
         c.run_task(
             "检测签到状态（只读）",
             move |backend| {
+                require_readonly_session(backend, &username, &password)?;
                 Ok(OperationPayload::Checkin(
                     backend.probe(&username, &password),
                 ))
@@ -840,10 +943,33 @@ mod tests {
     fn slint_ui_renders_confirms_and_guards_busy_close() {
         ensure_headless_platform();
         let dir = tempfile::tempdir().unwrap();
-        let backend: Arc<dyn DesktopBackendApi> = Arc::new(MacOSBackend::with_root_and_keychain(
-            dir.path(),
-            Arc::new(crate::macos::SystemKeychain::new()),
-        ));
+        let (import_tx, import_rx) = std::sync::mpsc::channel();
+        let backend: Arc<dyn DesktopBackendApi> = Arc::new(
+            MacOSBackend::with_root_and_keychain(
+                dir.path(),
+                Arc::new(crate::macos::SystemKeychain::new()),
+            )
+            .with_operations_transform(|ops, tokens| {
+                use swu_core::service::TokenStore;
+                tokens
+                    .save("synthetic-user", "cached-fixture", "synthetic-user")
+                    .unwrap();
+                ops.with_service_customizer(move |svc| {
+                    let tx = import_tx.clone();
+                    svc.with_client_factory(move |token, _| {
+                        tx.send((std::thread::current().id(), token == "synthetic-secret"))
+                            .unwrap();
+                        Err(swu_core::client::ClientError::Schema)
+                    })
+                })
+            }),
+        );
+        assert!(require_readonly_session(backend.as_ref(), "synthetic-user", "").is_ok());
+        assert!(require_readonly_session(backend.as_ref(), "different-user", "").is_err());
+        assert!(
+            require_readonly_session(backend.as_ref(), "different-user", "fixture-password")
+                .is_ok()
+        );
         let window = AppWindow::new().unwrap();
         let controller = bind_app_window(&window, backend, PlatformCapabilities::macos());
         window.window().set_size(slint::PhysicalSize::new(960, 740));
@@ -856,6 +982,29 @@ mod tests {
         );
         assert!(!window.get_scheduling_enabled());
         assert!(window.get_explicit_credentials());
+
+        window.invoke_import_token_requested();
+        assert_eq!(window.get_active_dialog(), DialogKind::Notice);
+        assert!(window.get_dialog_body().contains("学号"));
+        window.invoke_close_dialog();
+        window.set_username("synthetic-user".into());
+        window.invoke_import_token_requested();
+        assert_eq!(window.get_active_dialog(), DialogKind::ImportToken);
+        window.set_token_input("synthetic-secret".into());
+        window.invoke_close_dialog();
+        assert!(window.get_token_input().is_empty());
+        window.invoke_import_token_requested();
+        window.invoke_import_token_confirmed();
+        assert_eq!(window.get_active_dialog(), DialogKind::Notice);
+        assert!(!controller.is_busy());
+        window.invoke_close_dialog();
+        window.invoke_save_credentials_clicked();
+        assert_eq!(window.get_active_dialog(), DialogKind::Notice);
+        window.invoke_close_dialog();
+        window.invoke_checkin_requested();
+        assert_eq!(window.get_active_dialog(), DialogKind::Notice);
+        window.invoke_close_dialog();
+        assert!(!window.get_log_text().contains("synthetic-secret"));
 
         // Confirmation dialog opens cleanly and defaults to cancel
         window.set_username("synthetic-user".into());
@@ -883,6 +1032,25 @@ mod tests {
         assert_eq!(window.get_active_dialog(), DialogKind::Notice);
         assert_eq!(window.get_dialog_title(), "操作进行中");
         controller.set_busy_for_test(false);
+        window.invoke_close_dialog();
+        window.invoke_import_token_requested();
+        window.set_token_input("synthetic-secret".into());
+        controller.set_busy_for_test(true);
+        window.invoke_import_token_confirmed();
+        assert!(window.get_token_input().is_empty());
+        assert!(import_rx.try_recv().is_err());
+        controller.set_busy_for_test(false);
+        window.invoke_import_token_requested();
+        window.set_token_input("synthetic-secret".into());
+        window.invoke_import_token_confirmed();
+        assert!(window.get_token_input().is_empty());
+        assert_eq!(window.get_active_dialog(), DialogKind::None);
+        let (worker, received_fixture) = import_rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert_ne!(worker, std::thread::current().id());
+        assert!(received_fixture);
+        assert!(!window.get_log_text().contains("synthetic-secret"));
         window.hide().unwrap();
     }
 }

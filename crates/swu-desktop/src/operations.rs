@@ -12,7 +12,8 @@ use serde_json::Value;
 use swu_core::login::CaptchaProvider;
 use swu_core::models::{CheckinResult, RunMode};
 use swu_core::service::{
-    CheckinService, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_DELAY_SECS, TokenStore,
+    CachedToken, CheckinService, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_DELAY_SECS, ImportTokenError,
+    TokenStore,
 };
 use swu_core::status::CheckinStatus;
 use swu_platform::lock::RuntimeLock;
@@ -221,10 +222,47 @@ impl DesktopOperations {
         service
     }
 
+    fn bound_session(&self, username: &str) -> Option<CachedToken> {
+        if username.is_empty() {
+            return None;
+        }
+        self.token_store
+            .get(username)
+            .ok()
+            .flatten()
+            .filter(|record| record.student_id == username && !record.token.is_empty())
+    }
+
+    pub fn has_cached_token(&self, username: &str) -> bool {
+        self.bound_session(username).is_some()
+    }
+
+    pub fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        self.build_service()
+            .import_auth_token(username, token)
+            .map(|_| ())
+            .map_err(|err| {
+                DesktopError::new(match err {
+                    ImportTokenError::Auth(_) => DesktopErrorCode::SessionImportRejected,
+                    ImportTokenError::Store(_) => DesktopErrorCode::SessionStoreFailed,
+                })
+            })
+    }
+
+    fn readonly_service(&self, username: &str, password: &str) -> Option<CheckinService> {
+        if password.is_empty() {
+            let record = self.bound_session(username)?;
+            Some(self.build_service().with_auth_token(Some(record.token)))
+        } else {
+            Some(self.build_service())
+        }
+    }
+
     pub fn diagnose(&self, username: &str, password: &str) -> bool {
-        let report = self
-            .build_service()
-            .diagnose(username, password, false, false);
+        let Some(service) = self.readonly_service(username, password) else {
+            return false;
+        };
+        let report = service.diagnose(username, password, false, false);
         report.authentication
             && report.leave_policy
             && report.student_profile
@@ -233,7 +271,11 @@ impl DesktopOperations {
     }
 
     pub fn probe(&self, username: &str, password: &str) -> CheckinResult {
-        self.build_service().run_probe(username, password)
+        match self.readonly_service(username, password) {
+            Some(service) => service.run_probe(username, password),
+            None => CheckinResult::from_status(CheckinStatus::LoginFailed, 1, 0, RunMode::Probe)
+                .expect("login failure is a valid probe result"),
+        }
     }
 
     pub fn check_in(
@@ -245,6 +287,9 @@ impl DesktopOperations {
             return Err(OperationError::Desktop(DesktopError::new(
                 DesktopErrorCode::ReadonlyEnabled,
             )));
+        }
+        if password.is_empty() {
+            return Err(DesktopErrorCode::CredentialsEmpty.into());
         }
 
         let lock_path = match &self.lock_path {
@@ -325,7 +370,131 @@ fn parse_last_run_record(raw: &str) -> Result<Option<(String, CheckinResult)>, (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use swu_core::api_models::{DormitoryInfo, JsonId, LeaveRecords, StudentProfile, Transition};
+    use swu_core::client::{ClientError, SwuApiClient};
+    use swu_core::service::MemoryTokenStore;
     use swu_ocr::{OcrConfig, OcrEngine, OcrError};
+
+    struct ReadOnlyFixture;
+    impl SwuApiClient for ReadOnlyFixture {
+        fn get_student_profile(&self) -> Result<StudentProfile, ClientError> {
+            Ok(StudentProfile {
+                student_id: "fixture-user".into(),
+            })
+        }
+        fn get_leave_record_set(&self) -> Result<LeaveRecords, ClientError> {
+            Ok(LeaveRecords::default())
+        }
+        fn get_transition(&self) -> Result<Option<Transition>, ClientError> {
+            Ok(None)
+        }
+        fn get_dormitory_info(&self) -> Result<DormitoryInfo, ClientError> {
+            Ok(DormitoryInfo {
+                building: "fixture".into(),
+                room: "fixture".into(),
+                latitude: 0.,
+                longitude: 0.,
+            })
+        }
+        fn submit_checkin_form(&self, _: &JsonId, _: &Value) -> Result<Value, ClientError> {
+            panic!("read-only fixture received a write")
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn imported_windows_session_survives_reopen_without_plaintext_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = DesktopOperations::new(dir.path()).with_service_customizer(|s| {
+            s.with_client_factory(|_, _| Ok(Box::new(ReadOnlyFixture)))
+        });
+        ops.import_auth_token("fixture-user", "fixture-session-secret")
+            .unwrap();
+        drop(ops);
+        let bytes = std::fs::read(dir.path().join("auth-token-cache")).unwrap();
+        assert!(
+            !bytes
+                .windows(b"fixture-session-secret".len())
+                .any(|w| w == b"fixture-session-secret")
+        );
+        let reopened = DesktopOperations::new(dir.path());
+        assert!(reopened.has_cached_token("fixture-user"));
+        assert!(!reopened.has_cached_token("different-user"));
+    }
+
+    #[test]
+    fn imported_session_is_bound_and_passwordless_only_for_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryTokenStore::default());
+        let ops = DesktopOperations::new(dir.path())
+            .with_token_store(memory.clone())
+            .with_probe_only(false)
+            .with_lock_path(dir.path().join("never-acquired.lock"))
+            .with_service_customizer(|s| {
+                s.with_token_provider(|_, _, _| {
+                    panic!("passwordless request invoked password authentication")
+                })
+                .with_client_factory(|token, _| {
+                    if token == "fixture-session" {
+                        Ok(Box::new(ReadOnlyFixture))
+                    } else {
+                        Err(ClientError::SessionExpired)
+                    }
+                })
+            });
+        assert!(!ops.has_cached_token("fixture-user"));
+        assert_eq!(
+            ops.import_auth_token("other-user", "fixture-session")
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::SessionImportRejected
+        );
+        assert!(!ops.has_cached_token("other-user"));
+        ops.import_auth_token("fixture-user", "fixture-session")
+            .unwrap();
+        assert!(ops.has_cached_token("fixture-user"));
+        assert!(
+            ops.import_auth_token("fixture-user", "expired-session")
+                .is_err()
+        );
+        assert!(ops.diagnose("fixture-user", ""));
+        assert_eq!(
+            ops.probe("fixture-user", "").code,
+            CheckinStatus::NoTask.code()
+        );
+        assert!(ops.check_in("fixture-user", "").is_err());
+        assert!(!dir.path().join("never-acquired.lock").exists());
+        memory
+            .save("fixture-user", "expired-session", "fixture-user")
+            .unwrap();
+        assert!(!ops.diagnose("fixture-user", ""));
+        assert_ne!(
+            ops.probe("fixture-user", "").code,
+            CheckinStatus::NoTask.code()
+        );
+        memory
+            .save("other-user", "fixture-session", "fixture-user")
+            .unwrap();
+        assert!(!ops.has_cached_token("other-user"));
+        assert!(!ops.diagnose("other-user", ""));
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn verified_session_reports_local_storage_failure_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let invalid_root = dir.path().join("ordinary-file");
+        std::fs::write(&invalid_root, b"unchanged").unwrap();
+        let ops = DesktopOperations::new(&invalid_root).with_service_customizer(|s| {
+            s.with_client_factory(|_, _| Ok(Box::new(ReadOnlyFixture)))
+        });
+        let error = ops
+            .import_auth_token("fixture-user", "fixture-session")
+            .unwrap_err();
+        assert_eq!(error.code, DesktopErrorCode::SessionStoreFailed);
+        assert!(!format!("{error:?} {error}").contains("fixture"));
+        assert_eq!(std::fs::read(invalid_root).unwrap(), b"unchanged");
+    }
 
     #[test]
     fn ocr_self_test_allows_unbundled_default_absence_and_fails_closed_otherwise() {

@@ -81,7 +81,8 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
      ```
    - 或在 Network 面板查看发往 `/gateway/...` 的请求头 `fighter-auth-token`。
 4. 始终同时配置 `SWUDK_USERNAME`，再按部署方式导入或注入令牌：
-   - **本机写入平台 TokenStore（推荐本机使用）**：运行 `swu-checkin import-token`（无回显 `getpass` 粘贴）或 `swu-checkin import-token --stdin`（从标准输入读取）。命令会在线请求 `GET /gateway/fighter-middle/api/auth/user` 验证 `student_id == SWUDK_USERNAME`，校验通过后才原子写入平台 `TokenStore`（POSIX `0600` / Windows DPAPI）；不再需要时运行 `swu-checkin clear-token` 清理。两者均不获取运行锁、不写 `status.json`、不提交签到。
+   - **本机写入平台 TokenStore（推荐本机使用）**：运行 `swu-checkin import-token`（无回显提示）或 `swu-checkin import-token --stdin`（从标准输入读取）。命令会在线请求 `GET /gateway/fighter-middle/api/auth/user` 验证 `student_id == SWUDK_USERNAME`，校验通过后才原子写入平台 `TokenStore`（POSIX `0600` / Windows DPAPI）；不再需要时运行 `swu-checkin clear-token` 清理。两者均不获取运行锁、不写 `status.json`、不提交签到。
+   - **桌面本机应急**：在支持导入的构建中填写学号，选择「导入授权令牌…」。通过学号核验后，可留空密码运行只读检测或诊断。Windows 使用受保护的本地缓存，macOS 在退出应用时清除进程内令牌。见 [Windows 桌面指南](windows-desktop.md) 和 [macOS 桌面指南](macos-desktop.md)。
    - **环境变量 `SWUDK_AUTH_TOKEN`**：支持 `run`、`probe`、`doctor` 及默认入口（不适用于强制交互的 `setup`），认证优先级为 `SWUDK_AUTH_TOKEN` → 本地 `TokenStore` → `SWUDK_PASSWORD` OAuth 登录；环境变量传入的令牌**不会**写入 `TokenStore`。建议同时保留 `SWUDK_PASSWORD`：令牌过期（HTTP 401/403）时会记录 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至本地缓存/账号密码认证；未设置 `SWUDK_PASSWORD`（纯令牌模式）时则直接以状态 `4`（`data_error`，不重试）fail-closed 终止，不弹出 `getpass`。
    - **GitHub Actions / Linux systemd**：Actions 可在 Repository Secrets 中配置可选 `SWU_TOKEN`（推荐同时保留 `SWU_PASSWORD`，见 [GitHub Actions 指南](../GITHUB_ACTIONS.md)）；systemd 可将 `SWUDK_AUTH_TOKEN` 写入 `0600 root:root` 的 `/etc/swu-checkin/credentials.env`，或使用 `swu-checkin import-token` 导入 `/var/lib/swu-checkin/auth-token-cache`（见 [Linux systemd 部署](../DEPLOYMENT.md)）。
 5. 导入或配置完成后，先执行只读 `swu-checkin probe` 或 `swu-checkin doctor` 确认令牌有效且学号一致，切勿直接拿正式签到做验证。

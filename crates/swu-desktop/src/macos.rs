@@ -161,6 +161,14 @@ impl MacOSBackend {
         Ok(())
     }
 
+    pub fn has_cached_token(&self, username: &str) -> bool {
+        self.operations.has_cached_token(username)
+    }
+
+    pub fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        self.operations.import_auth_token(username, token)
+    }
+
     pub fn diagnose(&self, username: &str, password: &str) -> bool {
         self.operations.diagnose(username, password)
     }
