@@ -24,7 +24,7 @@ sudo journalctl -u swu-checkin.service -n 100 --no-pager
 sudo -u swu-checkin /opt/swu-checkin/.venv/bin/swu-checkin status --file /var/lib/swu-checkin/status.json
 ```
 
-`doctor` 默认使用 fresh authentication，也支持可选环境变量 `SWUDK_AUTH_TOKEN`，但不读写 token cache；认证通过后分别检查请假、学生、宿舍和任务接口，全部检查通过才退出 `0`。它不表示现在有任务或本人在寝。`probe` 不提交签到或写正式运行状态，但可能更新初始身份校验失效的 cache；业务读取阶段才失效的 cache 不自动恢复。二者（以及 `import-token` / `clear-token`）均不会获取正式运行锁。
+`doctor` 默认使用 fresh authentication，也支持可选环境变量 `SWUDK_AUTH_TOKEN`，但不读写 token cache；认证通过后分别检查请假、学生、宿舍和任务接口，全部检查通过才退出 `0`。它不表示现在有任务或本人在寝。`probe` 不提交签到或写正式运行状态，但可能更新或清理初始身份校验失效的 cache；业务读取阶段才失效的 cache 不自动恢复。上述命令（以及 `qr-login` / `import-cookie` / `import-token` / `clear-token`）均不会获取正式运行锁（`RuntimeLock`）、不写 `status.json`、不提交签到。
 
 ## 状态码 3：登录失败
 
@@ -48,7 +48,7 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
 
 | 安全阶段 | 对应边界 | 建议 |
 | --- | --- | --- |
-| `auth` | fresh authentication / OAuth/CAS | 检查官方登录与网络；若遇 2026-12-02 `:443` 跳转故障见下文临时令牌方案；仅提供脱敏认证结构 |
+| `auth` | fresh authentication / OAuth/CAS | 检查官方登录与网络；若遇 2026-12-02 `:443` 跳转故障见下文应急授权方案；仅提供脱敏认证结构 |
 | `token_validation` | token 的学生身份校验 | 核对 `SWUDK_USERNAME` 是否与令牌归属学号一致，对比 `doctor` 与 `probe`；不要贴 token |
 | `leave` | 请假读取、分页和策略 | 未确认完整性或状态时不会假定无请假 |
 | `transition` | 今日任务读取与待签到校验 | 无任务是 code 0；非法任务结构是 code 4 |
@@ -60,7 +60,7 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
 
 不要把所有数据错误都解释为 token 失效。初始身份校验可以处理明确 token 拒绝/账号绑定不一致；通过初始校验后的 cached session 只有在提交前收到明确 HTTP 401/403 或顶层业务 `code` 401/403 时，正式流程才清 cache 并 fresh-auth 一次。若旧发行版不含当前修复，升级时应一起更新代码、文档和锁文件；不要仅手动清除所有状态。
 
-## 2026-12-02 学校 OAuth `:443` 故障与预置令牌临时方案
+## 2026-12-02 学校 OAuth `:443` 故障与应急授权方案
 
 ### 现象与成因
 
@@ -68,29 +68,54 @@ Windows DPAPI 解密问题属于本地凭据加载问题，不一定产生业务
 
 仅在客户端剥离 `:443` 并不能解决该服务端配置不匹配：强行去除 `:443` 后，最终跳回 `of.swu.edu.cn` 回调时会触发学校服务端 `500 第三方授权异常`。因此客户端不会猜测式篡改回调 URL。详细协议边界见 [OAuth 登录发现说明](oauth-login-discovery.md)。
 
-### 手动浏览器获取 `fighter-auth-token` 临时方案
+### 方案 A（首选）：钉钉扫码登录（CLI `qr-login` / 桌面端「钉钉扫码登录」）
 
-在学校修复 `SWU_CAS2_FEDERAL` 注册配置前，可先在可信浏览器中借用未受影响的登录方式取得当前会话令牌：
+纯 HTTPS 协议直连 `of.swu.edu.cn` 钉钉 OAuth 入口与 `login.dingtalk.com` 二维码长轮询，**不依赖任何浏览器、不依赖图形界面**（适用于无头 Linux 服务器 / SSH 终端以及仅有 Safari 的 macOS 终端）：
 
-1. 打开 `https://of.swu.edu.cn/`，选择未受该 OAuth 故障影响的登录方式（例如钉钉扫码、短信或邮箱验证码）完成登录。
-2. 等待页面完成跳转并回到 `https://of.swu.edu.cn/#/...`。
-3. 打开浏览器 DevTools，任选一种方式读取令牌：
+- **CLI**：设置或交互输入 `SWUDK_USERNAME` 后运行：
+  ```bash
+  swu-checkin qr-login                    # 默认超时 120 秒（合法范围 1–120）
+  swu-checkin qr-login --invert           # 若浅色终端识别异常或方块对比度反了，可传 --invert
+  ```
+  终端使用 UTF-8 半块字符绘制二维码；如方块对齐异常，请切换等宽字体或加 `--invert`。受 `of.swu.edu.cn` 端 `state` 生命周期限制，单次二维码有效上限 **120 秒**；超时、取消或刷新重扫必须重新运行 `swu-checkin qr-login` 拉取新会话。
+- **Windows / macOS Slint 桌面端**：填入账号（密码可留空）后点击**「钉钉扫码登录」**，在 Slint 窗口内直接扫码，界面实时反馈扫码与确认状态（120 秒超时可点**「刷新二维码」**重新生成 `state` 和二维码）。
+
+确认登录后，客户端严格经 `resolve-cas-return` → `exchange-token` → `GET /gateway/fighter-middle/api/auth/user` 验证 `student_id == SWUDK_USERNAME`，校验通过才原子写入平台 `TokenStore`（Linux/macOS CLI 为 `0600` 文件缓存，Windows 为当前用户 DPAPI 保护；macOS 桌面端仅写入当前窗口进程 `MemoryTokenStore` 内存，不落盘）。
+
+### 方案 B：导入浏览器 CAS Cookie（Safari / 短信或邮箱验证码登录 / 钉钉扫码异常保底）
+
+适配 **Safari** 或通过短信/邮箱验证码在浏览器登录的用户，也可作为钉钉扫码临时异常时的保底入口：
+
+1. 在可信浏览器中打开 `https://of.swu.edu.cn/` 并完成登录（等待跳回 `https://of.swu.edu.cn/#/...`）。
+2. 从浏览器开发者工具中复制发往 `https://of.swu.edu.cn/...` 请求的 `Cookie` 请求头（或包含 `TGC` / `CASTGC` / `SESSION` / `JSESSIONID` 的 Cookie 字段；切勿提交到非 `of.swu.edu.cn` 页面）。
+3. 选择以下任一入口导入：
+   - **CLI**：运行 `swu-checkin import-cookie`（无回显交互输入）或 `swu-checkin import-cookie --stdin`（需事先设置 `SWUDK_USERNAME` 环境变量）。刻意不提供 `--cookie` 命令行参数，输入限定 `≤ 4096` 字节，且**绝不自动读取系统 Safari/Chrome/Edge 浏览器 Cookie 数据库**。
+   - **Windows / macOS 桌面端**：点击**「导入令牌/Cookie…」**，在弹窗中切换至 Cookie 模式后粘贴提交（输入框始终遮罩，并在确认、取消或关闭时立即清空）。
+
+客户端仅提取白名单 CAS 会话 Cookie（`TGC` / `CASTGC` / `SESSION` / `JSESSIONID`），仅向 `https://of.swu.edu.cn/cas/login` 发送请求换取全新 `fighter-auth-token` 并核验 `student_id == SWUDK_USERNAME`；**原始 Cookie 仅在内存一次性使用并立即丢弃，绝不落盘或打印**。
+
+### 方案 C：浏览器 DevTools 手动获取 `fighter-auth-token`（`import-token` / `SWUDK_AUTH_TOKEN`）
+
+如果仍需在服务端/Actions 注入令牌或直接导入已有的 `fighter-auth-token`：
+
+1. 在已登录 `https://of.swu.edu.cn/#/...` 的浏览器打开 DevTools，任选一种方式读取令牌：
    - 在 Console 执行：
      ```js
      localStorage.getItem("access_token") || sessionStorage.getItem("access_token")
      ```
    - 或在 Network 面板查看发往 `/gateway/...` 的请求头 `fighter-auth-token`。
-4. 始终同时配置 `SWUDK_USERNAME`，再按部署方式导入或注入令牌：
-   - **本机写入平台 TokenStore（推荐本机使用）**：运行 `swu-checkin import-token`（无回显 `getpass` 粘贴）或 `swu-checkin import-token --stdin`（从标准输入读取）。命令会在线请求 `GET /gateway/fighter-middle/api/auth/user` 验证 `student_id == SWUDK_USERNAME`，校验通过后才原子写入平台 `TokenStore`（POSIX `0600` / Windows DPAPI）；不再需要时运行 `swu-checkin clear-token` 清理。两者均不获取运行锁、不写 `status.json`、不提交签到。
-   - **环境变量 `SWUDK_AUTH_TOKEN`**：支持 `run`、`probe`、`doctor` 及默认入口（不适用于强制交互的 `setup`），认证优先级为 `SWUDK_AUTH_TOKEN` → 本地 `TokenStore` → `SWUDK_PASSWORD` OAuth 登录；环境变量传入的令牌**不会**写入 `TokenStore`。建议同时保留 `SWUDK_PASSWORD`：令牌过期（HTTP 401/403）时会记录 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至本地缓存/账号密码认证；未设置 `SWUDK_PASSWORD`（纯令牌模式）时则直接以状态 `4`（`data_error`，不重试）fail-closed 终止，不弹出 `getpass`。
-   - **GitHub Actions / Linux systemd**：Actions 可在 Repository Secrets 中配置可选 `SWU_TOKEN`（推荐同时保留 `SWU_PASSWORD`，见 [GitHub Actions 指南](../GITHUB_ACTIONS.md)）；systemd 可将 `SWUDK_AUTH_TOKEN` 写入 `0600 root:root` 的 `/etc/swu-checkin/credentials.env`，或使用 `swu-checkin import-token` 导入 `/var/lib/swu-checkin/auth-token-cache`（见 [Linux systemd 部署](../DEPLOYMENT.md)）。
-5. 导入或配置完成后，先执行只读 `swu-checkin probe` 或 `swu-checkin doctor` 确认令牌有效且学号一致，切勿直接拿正式签到做验证。
+2. 始终同时配置 `SWUDK_USERNAME`，再按场景导入或注入：
+   - **本机 CLI 写入平台 `TokenStore`**：运行 `swu-checkin import-token`（无回显提示）或 `swu-checkin import-token --stdin`（需设 `SWUDK_USERNAME`）；不需要时运行 `swu-checkin clear-token` 删除。
+   - **Windows / macOS 桌面端**：点击**「导入令牌/Cookie…」**保持令牌模式粘贴导入；不需要时点击**「清除临时令牌」**。
+   - **环境变量 `SWUDK_AUTH_TOKEN`**：支持 `run`、`probe`、`doctor` 及默认入口（不适用于强制交互的 `setup`），认证优先级为 `SWUDK_AUTH_TOKEN` → 本地 `TokenStore` → `SWUDK_PASSWORD` OAuth 登录；环境变量传入的令牌**不会**写入 `TokenStore`。建议同时保留 `SWUDK_PASSWORD`：令牌过期（HTTP 401/403）时会记录 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至本地缓存/账号密码认证；未设置 `SWUDK_PASSWORD`（纯令牌模式）时则直接以状态 `4`（`data_error`，不重试）fail-closed 终止，不弹出交互输入。
+   - **GitHub Actions / Linux systemd**：Actions 可在 Repository Secrets 中配置可选 `SWU_TOKEN`（推荐同时保留 `SWU_PASSWORD`，见 [GitHub Actions 指南](../GITHUB_ACTIONS.md)）；systemd 可将 `SWUDK_AUTH_TOKEN` 写入 `0600 root:root` 的 `/etc/swu-checkin/credentials.env`，或使用 `swu-checkin qr-login` / `import-cookie` / `import-token` 写入 `/var/lib/swu-checkin/auth-token-cache`（见 [Linux systemd 部署](../DEPLOYMENT.md)）。
 
-### 安全与有效期限制
+### 安全、约 2 小时有效期与自动清除边界
 
-- **切勿泄露令牌**：禁止将 token 贴入日志、Issue、PR、截图或命令行参数。`import-token` 刻意不提供 `--token` 参数，防止令牌留在进程列表或 shell 历史中。
-- **格式与身份绑定严格 fail-closed**：空值、含空白/控制字符、非 ASCII 或超过 512 字符的令牌会在发出任何 HTTP 请求前直接被拒绝；若服务端返回的 `student_id` 与 `SWUDK_USERNAME` 不一致，立即 fail-closed，绝不静默回退。
-- **仅作短期应急**：`of.swu.edu.cn` 对 `fighter-auth-token` 的服务端 TTL 不公开（通常短于 24 小时），因此该机制只是等待学校修复 `SWU_CAS2_FEDERAL` 期间的临时方案，**不是**可替代账号密码的长期无人值守方案。
+- **先只读核验**：扫码或导入完成后，CLI 请先执行只读 `swu-checkin probe` 或 `swu-checkin doctor`，桌面端可**留空密码**执行**「只读检测」**、**「检测登录」**与已人工确认的**「手动签到…」**；切勿拿正式签到直接试错。
+- **切勿泄露凭据材料**：禁止将 token 或 Cookie 贴入日志、Issue、PR、截图或命令行参数。`qr-login`、`import-cookie`、`import-token`、`clear-token` 均为非正式辅助命令：不支持 `--json` / `--probe`、不获取 `RuntimeLock`、不写 `status.json`、绝不提交打卡、绝不打印敏感令牌或 Cookie。
+- **格式与身份绑定严格 fail-closed**：token 超过 512 字符或含空白/控制字符/非 ASCII、Cookie 超过 4096 字节或缺少白名单 CAS 字段，都会在发出敏感请求前直接拒绝；`student_id != SWUDK_USERNAME` 时立即 fail-closed，绝不静默回退。
+- **短 TTL 与自动清除提醒**：`of.swu.edu.cn` 签发的 `fighter-auth-token` 服务端 TTL 较短（实测约 **2 小时**），因此扫码 / Cookie / 令牌方案**只适合学校统一认证故障期的应急手动或临时运行，不是长期无人值守方案**；日常自动定时仍应使用账号密码（桌面版「保存账号」与「Windows 每日计划任务」也仍强制要求保存账号密码）。一旦缓存的临时令牌过期（HTTP 401/403），CLI `probe` / `run` 以及桌面端的**「只读检测」**和正式/手动运行均会自动清除过期缓存。
 
 ## 安全诊断如何解读
 

@@ -446,3 +446,185 @@ fn setup_requires_password_and_ignores_auth_token_env() {
     assert!(!lock.exists());
     assert!(!status.exists());
 }
+
+#[test]
+fn qr_login_and_import_cookie_help_and_flag_validation() {
+    let qr_help = cli(&["qr-login", "--help"]).output().unwrap();
+    assert_eq!(qr_help.status.code(), Some(0));
+    assert!(qr_help.stderr.is_empty());
+    let qr_help_text = String::from_utf8(qr_help.stdout).unwrap();
+    assert!(qr_help_text.contains("--timeout"));
+    assert!(qr_help_text.contains("--invert"));
+    assert!(!qr_help_text.contains("--cookie"));
+    assert!(!qr_help_text.contains("--token"));
+
+    let cookie_help = cli(&["import-cookie", "--help"]).output().unwrap();
+    assert_eq!(cookie_help.status.code(), Some(0));
+    assert!(cookie_help.stderr.is_empty());
+    let cookie_help_text = String::from_utf8(cookie_help.stdout).unwrap();
+    assert!(cookie_help_text.contains("--stdin"));
+    assert!(!cookie_help_text.contains("--cookie"));
+    assert!(!cookie_help_text.contains("--token"));
+
+    for command in ["qr-login", "import-cookie"] {
+        for flag in ["--probe", "--json"] {
+            for args in [[command, flag], [flag, command]] {
+                exact(
+                    cli(&args).output().unwrap(),
+                    2,
+                    "",
+                    "此子命令不支持旧式 --json/--probe 选项\n",
+                );
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("checkin.lock");
+    let status = dir.path().join("status.json");
+    let rejected_flag = cli(&["import-cookie", "--cookie", "foo"])
+        .env("SWUDK_LOCK_FILE", &lock)
+        .env("SWUDK_STATUS_FILE", &status)
+        .output()
+        .unwrap();
+    exact(rejected_flag, 2, "", "参数无效，请使用 --help 查看用法。\n");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn qr_login_fails_closed_on_invalid_timeout_or_missing_username_without_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("checkin.lock");
+    let status = dir.path().join("status.json");
+
+    for timeout in ["0", "121"] {
+        let out = cli(&["qr-login", "--timeout", timeout])
+            .env("SWUDK_USERNAME", "synthetic")
+            .env("SWUDK_LOCK_FILE", &lock)
+            .env("SWUDK_STATUS_FILE", &status)
+            .output()
+            .unwrap();
+        exact(out, 2, "", "二维码超时时间须在 1 到 120 秒之间。\n");
+    }
+
+    let missing_user = cli(&["qr-login"])
+        .env("SWUDK_LOCK_FILE", &lock)
+        .env("SWUDK_STATUS_FILE", &status)
+        .output()
+        .unwrap();
+    exact(missing_user, 1, "", "钉钉扫码登录失败：账号不能为空\n");
+
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn import_cookie_stdin_rejects_missing_user_empty_and_invalid_payloads_offline() {
+    use std::io::Write;
+    use swu_core::service::TokenStore;
+    use swu_platform::token_store::FileTokenStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("checkin.lock");
+    let status = dir.path().join("status.json");
+    let cache = dir.path().join("auth-token-cache");
+
+    exact(
+        cli(&["import-cookie", "--stdin"])
+            .env("SWUDK_LOCK_FILE", &lock)
+            .env("SWUDK_STATUS_FILE", &status)
+            .output()
+            .unwrap(),
+        1,
+        "",
+        "浏览器 Cookie 导入失败：使用 --stdin 时请先设置 SWUDK_USERNAME\n",
+    );
+
+    exact(
+        cli(&["import-cookie", "--stdin"])
+            .env("SWUDK_USERNAME", "fixture")
+            .env("SWUDK_LOCK_FILE", &lock)
+            .env("SWUDK_STATUS_FILE", &status)
+            .output()
+            .unwrap(),
+        1,
+        "",
+        "浏览器 Cookie 导入失败：Cookie 不能为空\n",
+    );
+
+    exact(
+        cli(&["import-cookie"])
+            .env("SWUDK_USERNAME", "fixture")
+            .env("SWUDK_LOCK_FILE", &lock)
+            .env("SWUDK_STATUS_FILE", &status)
+            .output()
+            .unwrap(),
+        1,
+        "",
+        "浏览器 Cookie 导入失败：Cookie 不能为空\n",
+    );
+
+    let oversized_boundary = format!("TGC={}\n", "Z".repeat(4093));
+    let oversized_large = format!("TGC={}\n", "W".repeat(5000));
+    let cases = [
+        ("malformed-no-equals-secret123\r\n", "secret123"),
+        ("TGC=bad space secret456\n", "secret456"),
+        ("_ga=secret_ga_789; theme=dark\n", "secret_ga_789"),
+        (oversized_boundary.as_str(), "ZZZZZZZZ"),
+        (oversized_large.as_str(), "WWWWWWWW"),
+        ("TGC=secret-line-1\nCASTGC=secret-line-2\n", "secret-line-1"),
+        ("\nTGC=secret-after-newline\n", "secret-after-newline"),
+    ];
+    for (payload, secret_marker) in cases {
+        let mut child = cli(&["import-cookie", "--stdin"])
+            .env("SWUDK_USERNAME", "fixture")
+            .env("SWUDK_LOCK_FILE", &lock)
+            .env("SWUDK_STATUS_FILE", &status)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(out.stdout.clone()).unwrap();
+        let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+        assert!(!stdout.contains(secret_marker));
+        assert!(!stderr.contains(secret_marker));
+        exact(out, 1, "", "浏览器 Cookie 校验失败，未写入缓存。\n");
+        assert!(!lock.exists());
+        assert!(!status.exists());
+        assert!(!cache.exists());
+    }
+
+    // Existing token cache remains untouched on rejected cookie import.
+    let store = FileTokenStore::new(&cache);
+    store.save("fixture", "synthetic-token", "fixture").unwrap();
+    let before = std::fs::read(&cache).unwrap();
+    let mut child = cli(&["import-cookie", "--stdin"])
+        .env("SWUDK_USERNAME", "fixture")
+        .env("SWUDK_LOCK_FILE", &lock)
+        .env("SWUDK_STATUS_FILE", &status)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"TGC=line1\nCASTGC=line2\n")
+        .unwrap();
+    exact(
+        child.wait_with_output().unwrap(),
+        1,
+        "",
+        "浏览器 Cookie 校验失败，未写入缓存。\n",
+    );
+    assert_eq!(std::fs::read(&cache).unwrap(), before);
+}

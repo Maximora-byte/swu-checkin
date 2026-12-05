@@ -14,6 +14,7 @@ use crate::auth::{AuthError, AuthFailureReason, auth_failure_status};
 use crate::client::{ClientError, HttpSwuClient, SwuApiClient};
 use crate::login::{CaptchaProvider, authenticate_token};
 use crate::models::{CheckinResult, RunMode};
+use crate::qr_login::authenticate_with_cas_cookie;
 use crate::status::{CheckinStatus, VacationStatus};
 use crate::time_utils::now_shanghai;
 
@@ -307,6 +308,8 @@ pub fn build_checkin_payload(submission: &CheckinSubmission, today: &str, epoch_
 }
 
 type TokenProviderFn = Arc<dyn Fn(&str, &str, Duration) -> Result<String, AuthError> + Send + Sync>;
+pub type CookieAuthenticator =
+    Arc<dyn Fn(&str, Duration) -> Result<String, AuthError> + Send + Sync>;
 type ClientFactoryFn =
     Arc<dyn Fn(&str, Duration) -> Result<Box<dyn SwuApiClient>, ClientError> + Send + Sync>;
 type SleepFn = Arc<dyn Fn(Duration) + Send + Sync>;
@@ -318,6 +321,7 @@ type DiagnosticFn = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct CheckinService {
     timeout: Duration,
     token_provider: TokenProviderFn,
+    cookie_authenticator: CookieAuthenticator,
     client_factory: ClientFactoryFn,
     token_store: Arc<dyn TokenStore>,
     sleep: SleepFn,
@@ -350,6 +354,7 @@ impl CheckinService {
             token_provider: Arc::new(|_, _, _| {
                 Err(AuthError::from(AuthFailureReason::CaptchaFailed))
             }),
+            cookie_authenticator: Arc::new(authenticate_with_cas_cookie),
             client_factory: Arc::new(|token, timeout| {
                 HttpSwuClient::new(token, timeout).map(|c| Box::new(c) as Box<dyn SwuApiClient>)
             }),
@@ -380,6 +385,14 @@ impl CheckinService {
         provider: impl Fn(&str, &str, Duration) -> Result<String, AuthError> + Send + Sync + 'static,
     ) -> Self {
         self.token_provider = Arc::new(provider);
+        self
+    }
+
+    pub fn with_cookie_authenticator(
+        mut self,
+        authenticator: impl Fn(&str, Duration) -> Result<String, AuthError> + Send + Sync + 'static,
+    ) -> Self {
+        self.cookie_authenticator = Arc::new(authenticator);
         self
     }
 
@@ -649,6 +662,23 @@ impl CheckinService {
             .save(username, normalized, &student.student_id)
             .map_err(ImportTokenError::Store)?;
         Ok(student)
+    }
+
+    /// Exchange a transient `of.swu.edu.cn` CAS cookie header for a bearer token,
+    /// verify it belongs to `username`, and save only the token (never the cookie).
+    pub fn import_from_cas_cookie(
+        &self,
+        username: &str,
+        raw_cookie: &str,
+    ) -> Result<StudentProfile, ImportTokenError> {
+        if username.trim().is_empty() {
+            return Err(ImportTokenError::Auth(AuthError::from(
+                AuthFailureReason::TokenExchangeFailed,
+            )));
+        }
+        let token = (self.cookie_authenticator)(raw_cookie, self.timeout)
+            .map_err(ImportTokenError::Auth)?;
+        self.import_auth_token(username, &token)
     }
 
     /// Run staged read-only diagnostics without reaching the submit endpoint.

@@ -32,10 +32,16 @@ pub enum DesktopErrorCode {
     TaskStateUncertain,
     TaskQueryFailed,
     TaskCreateFailed,
+    SessionImportRejected,
+    SessionStoreFailed,
+    SessionClearFailed,
+    QrLoginExpired,
+    QrLoginCancelled,
+    QrLoginFailed,
 }
 
 impl DesktopErrorCode {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 34] = [
         Self::MacosRequired,
         Self::KeychainUnavailable,
         Self::KeychainCancelled,
@@ -64,6 +70,12 @@ impl DesktopErrorCode {
         Self::TaskStateUncertain,
         Self::TaskQueryFailed,
         Self::TaskCreateFailed,
+        Self::SessionImportRejected,
+        Self::SessionStoreFailed,
+        Self::SessionClearFailed,
+        Self::QrLoginExpired,
+        Self::QrLoginCancelled,
+        Self::QrLoginFailed,
     ];
 
     pub const fn code(self) -> &'static str {
@@ -96,6 +108,12 @@ impl DesktopErrorCode {
             Self::TaskStateUncertain => "task_state_uncertain",
             Self::TaskQueryFailed => "task_query_failed",
             Self::TaskCreateFailed => "task_create_failed",
+            Self::SessionImportRejected => "session_import_rejected",
+            Self::SessionStoreFailed => "session_store_failed",
+            Self::SessionClearFailed => "session_clear_failed",
+            Self::QrLoginExpired => "qr_login_expired",
+            Self::QrLoginCancelled => "qr_login_cancelled",
+            Self::QrLoginFailed => "qr_login_failed",
         }
     }
 
@@ -137,6 +155,12 @@ impl DesktopErrorCode {
             }
             Self::TaskQueryFailed => "无法确认计划任务状态",
             Self::TaskCreateFailed => "计划任务创建失败，请检查当前用户的任务计划权限。",
+            Self::SessionImportRejected => "认证令牌或 Cookie 验证失败，请确认有效且属于所填学号。",
+            Self::SessionStoreFailed => "已验证学号，但无法安全保存认证令牌。",
+            Self::SessionClearFailed => "无法清除当前保存的临时认证令牌。",
+            Self::QrLoginExpired => "二维码或会话状态已过期，请刷新后重新扫码。",
+            Self::QrLoginCancelled => "已取消钉钉扫码登录。",
+            Self::QrLoginFailed => "钉钉扫码登录失败，请检查网络或改用其他方式。",
         }
     }
 }

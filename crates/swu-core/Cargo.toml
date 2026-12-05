@@ -8,12 +8,14 @@ publish = false
 
 [features]
 test-hooks = []
+qr-render = ["dep:qrcode"]
 
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 html5ever = "0.40"
+qrcode = { version = "0.15.0", default-features = false, features = ["std"], optional = true }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

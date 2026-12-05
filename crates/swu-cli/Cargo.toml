@@ -11,7 +11,7 @@ name = "swu-checkin"
 path = "src/main.rs"
 
 [dependencies]
-swu-core = { path = "../swu-core" }
+swu-core = { path = "../swu-core", features = ["qr-render"] }
 swu-platform = { path = "../swu-platform" }
 swu-notify = { path = "../swu-notify" }
 swu-ocr = { path = "../swu-ocr", optional = true }

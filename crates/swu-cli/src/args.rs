@@ -60,6 +60,25 @@ pub enum Operation {
         #[command(flatten)]
         flags: RestrictedFlags,
     },
+    /// 使用钉钉扫码获取临时认证令牌（无浏览器可用，仅只读导入缓存）
+    QrLogin {
+        /// 二维码等待超时秒数（1..=120）
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
+        /// 反转黑白块以适配浅色背景终端
+        #[arg(long)]
+        invert: bool,
+        #[command(flatten)]
+        flags: RestrictedFlags,
+    },
+    /// 通过浏览器 CAS 会话 Cookie 换取临时令牌并导入缓存
+    ImportCookie {
+        /// 从标准输入单行读取 Cookie（需配合 SWUDK_USERNAME）
+        #[arg(long)]
+        stdin: bool,
+        #[command(flatten)]
+        flags: RestrictedFlags,
+    },
     /// 清除本地令牌
     ClearToken(RestrictedFlags),
     /// 处理当日通知
@@ -107,6 +126,11 @@ impl Cli {
             ),
             Some(Operation::Run { probe, .. }) if self.probe || *probe => {
                 Err("run 不能与旧式 --probe 同时使用")
+            }
+            Some(Operation::QrLogin { flags, .. } | Operation::ImportCookie { flags, .. })
+                if self.json || self.probe || flags.json || flags.probe =>
+            {
+                Err("此子命令不支持旧式 --json/--probe 选项")
             }
             Some(
                 Operation::Notify { .. }

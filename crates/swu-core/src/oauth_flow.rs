@@ -21,6 +21,14 @@ pub const IDM_AUTHORIZE_URL: &str = "https://idm.swu.edu.cn/am/oauth2/authorize"
 pub const IDM_OAUTH_CLIENT_ID: &str = "7c1zokoljl9bbiho6yuo";
 pub const IDM_OAUTH_SCOPE: &str = "uid cn userIdCode";
 
+pub const DINGTALK_LOGIN_URL: &str = "https://of.swu.edu.cn/cas/oauth/login/DINGTALK";
+pub const DINGTALK_CALLBACK_PATH: &str = "/cas/oauth/callback/DINGTALK";
+pub const DINGTALK_OAPI_HOST: &str = "oapi.dingtalk.com";
+pub const DINGTALK_LOGIN_HOST: &str = "login.dingtalk.com";
+pub const DINGTALK_QRCONNECT_PATH: &str = "/connect/qrconnect";
+pub const DINGTALK_SNS_AUTH_PATH: &str = "/connect/oauth2/sns_authorize";
+pub const DINGTALK_QRCOMMIT_PATH: &str = "/connect/qrcommit";
+
 const OFFICE: &str = "of.swu.edu.cn";
 const CAS: &str = "uaaap.swu.edu.cn";
 const IDM: &str = "idm.swu.edu.cn";
@@ -181,6 +189,21 @@ pub struct DiscoveryHop<'a> {
     pub html: &'a str,
 }
 
+/// Validated parameters extracted from SWU's DingTalk QR-connect redirect.
+#[derive(Clone, Eq, PartialEq)]
+pub struct DingTalkQrConnectParams {
+    pub appid: String,
+    pub redirect_uri: String,
+    pub state: String,
+}
+
+impl fmt::Debug for DingTalkQrConnectParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DingTalkQrConnectParams")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Validated redirect outcome during an authentication redirect chain.
 #[derive(Clone, Eq, PartialEq)]
 pub enum AuthRedirectTarget {
@@ -219,6 +242,24 @@ fn check_raw(s: &str) -> InputResult<()> {
         )?;
     }
     Ok(())
+}
+
+fn parse_strict_https_url(raw: &str, allowed_hosts: &[&str]) -> InputResult<Url> {
+    check_raw(raw)?;
+    let url = Url::parse(raw).map_err(|_| OAuthInputError)?;
+    let (scheme, rest) = raw.split_once("://").ok_or(OAuthInputError)?;
+    require(scheme == "https")?;
+    let (authority, tail) = rest.split_once('/').ok_or(OAuthInputError)?;
+    let host = url.host_str().ok_or(OAuthInputError)?;
+    require(allowed_hosts.contains(&host))?;
+    // Check the raw origin and path before trusting WHATWG normalization.
+    require(
+        authority.eq_ignore_ascii_case(host)
+            || authority.eq_ignore_ascii_case(&format!("{host}:443")),
+    )?;
+    let path = tail.split(['?', '#']).next().unwrap_or("");
+    require(url.path().strip_prefix('/') == Some(path))?;
+    Ok(url)
 }
 
 fn trusted(raw: &str, legacy: bool) -> InputResult<Url> {
@@ -476,6 +517,24 @@ fn is_redirect_status(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
+pub(crate) fn is_redirect_status_code(status: u16) -> bool {
+    is_redirect_status(status)
+}
+
+pub(crate) fn resolve_relative_https_location(
+    response_url: &str,
+    location: Option<&str>,
+    allowed_base_hosts: &[&str],
+) -> Result<String, OAuthDiscoveryError> {
+    let location = location
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+    let base = parse_strict_https_url(response_url, allowed_base_hosts)
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?;
+    resolve_raw_location(&base, location)
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))
+}
+
 fn check_redirect(
     hop: &DiscoveryHop<'_>,
     target: &DiscoveryHop<'_>,
@@ -567,19 +626,236 @@ fn validate_auth_chain_target(raw: &str) -> Result<(), OAuthDiscoveryError> {
     let query = parse_unique_query(parsed.query())
         .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
     if host == OFFICE && parsed.path() == SERVICE_RETURN {
-        let valid_keys = (query.len() == 1 && query.contains_key("next"))
-            || (query.len() == 2
-                && query.contains_key("next")
-                && query.get("ticket").is_some_and(|t| !t.is_empty()));
-        if !valid_keys {
-            return Err(OAuthDiscoveryError::flow(
-                OAuthDiscoveryDetail::CasTicketInvalid,
-            ));
-        }
-        check_next(&query["next"])
-            .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::CasTicketInvalid))?;
+        validate_office_service_return(&query)?;
     }
     Ok(())
+}
+
+fn validate_office_service_return(query: &Params) -> Result<(), OAuthDiscoveryError> {
+    let valid_keys = (query.len() == 1 && query.contains_key("next"))
+        || (query.len() == 2
+            && query.contains_key("next")
+            && query.get("ticket").is_some_and(|t| !t.is_empty()));
+    if !valid_keys {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::CasTicketInvalid,
+        ));
+    }
+    check_next(&query["next"])
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::CasTicketInvalid))
+}
+
+fn is_safe_oauth_param(val: &str, max_len: usize) -> bool {
+    !val.is_empty() && val.len() <= max_len && val.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn validate_dingtalk_redirect_uri(raw: &str) -> Result<(), OAuthDiscoveryError> {
+    let parsed = parse_strict_https_url(raw, &[OFFICE])
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?;
+    if parsed.path() != DINGTALK_CALLBACK_PATH
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedUrl,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_office_cas_hop(parsed: &Url) -> Result<bool, OAuthDiscoveryError> {
+    if landing(parsed) {
+        return Ok(true);
+    }
+    if parsed.fragment().is_some() {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedUrl,
+        ));
+    }
+    match parsed.path() {
+        "/cas/login" => {
+            let _ = parse_unique_query(parsed.query())
+                .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+            Ok(true)
+        }
+        SERVICE_RETURN => {
+            let query = parse_unique_query(parsed.query())
+                .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+            validate_office_service_return(&query)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Validate SWU CAS's redirect to DingTalk QR-connect and extract `appid`, `redirect_uri`, and `state`.
+pub fn validate_dingtalk_qrconnect_url(
+    raw: &str,
+) -> Result<DingTalkQrConnectParams, OAuthDiscoveryError> {
+    let parsed = parse_strict_https_url(raw, &[DINGTALK_OAPI_HOST])
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?;
+    if parsed.path() != DINGTALK_QRCONNECT_PATH || parsed.fragment().is_some() {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedUrl,
+        ));
+    }
+    let q = parse_unique_query(parsed.query())
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+    if q.get("response_type").map(String::as_str) != Some("code")
+        || q.get("scope").map(String::as_str) != Some("snsapi_login")
+    {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    let appid = q
+        .get("appid")
+        .filter(|v| is_safe_oauth_param(v, 256))
+        .ok_or_else(|| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::InvalidOAuthState))?
+        .clone();
+    let state = q
+        .get("state")
+        .filter(|v| is_safe_oauth_param(v, 512))
+        .ok_or_else(|| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::InvalidOAuthState))?
+        .clone();
+    let redirect_uri = q
+        .get("redirect_uri")
+        .ok_or_else(|| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?
+        .clone();
+    validate_dingtalk_redirect_uri(&redirect_uri)?;
+    Ok(DingTalkQrConnectParams {
+        appid,
+        redirect_uri,
+        state,
+    })
+}
+
+/// Validate DingTalk's `sns_authorize` callback URL and extract `loginTmpCode`.
+pub fn validate_dingtalk_sns_authorize_url(
+    raw: &str,
+    expected_appid: &str,
+    expected_state: &str,
+) -> Result<String, OAuthDiscoveryError> {
+    if !is_safe_oauth_param(expected_appid, 256) || !is_safe_oauth_param(expected_state, 512) {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    let parsed = parse_strict_https_url(raw, &[DINGTALK_OAPI_HOST])
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?;
+    if parsed.path() != DINGTALK_SNS_AUTH_PATH || parsed.fragment().is_some() {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedUrl,
+        ));
+    }
+    let q = parse_unique_query(parsed.query())
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+    if q.get("appid").map(String::as_str) != Some(expected_appid)
+        || q.get("state").map(String::as_str) != Some(expected_state)
+    {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    if let Some(rt) = q.get("response_type")
+        && rt != "code"
+    {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    if let Some(scope) = q.get("scope")
+        && scope != "snsapi_login"
+    {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    if let Some(redirect_uri) = q.get("redirect_uri") {
+        validate_dingtalk_redirect_uri(redirect_uri)?;
+    }
+    let login_tmp_code = q
+        .get("loginTmpCode")
+        .filter(|v| is_safe_oauth_param(v, 1024))
+        .ok_or_else(|| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::InvalidOAuthState))?
+        .clone();
+    Ok(login_tmp_code)
+}
+
+/// Restrict DingTalk QR callback redirects strictly to verified DingTalk and SWU office hops.
+pub fn validate_dingtalk_redirect_hop(
+    raw: &str,
+    expected_state: &str,
+) -> Result<(), OAuthDiscoveryError> {
+    if !is_safe_oauth_param(expected_state, 512) {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    let parsed = parse_strict_https_url(raw, &[DINGTALK_OAPI_HOST, OFFICE])
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?;
+    match parsed.host_str() {
+        Some(DINGTALK_OAPI_HOST) => {
+            if parsed.path() != DINGTALK_SNS_AUTH_PATH || parsed.fragment().is_some() {
+                return Err(OAuthDiscoveryError::flow(
+                    OAuthDiscoveryDetail::UnexpectedUrl,
+                ));
+            }
+            let q = parse_unique_query(parsed.query())
+                .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+            if let Some(state) = q.get("state")
+                && state != expected_state
+            {
+                return Err(OAuthDiscoveryError::flow(
+                    OAuthDiscoveryDetail::InvalidOAuthState,
+                ));
+            }
+            if let Some(redirect_uri) = q.get("redirect_uri") {
+                validate_dingtalk_redirect_uri(redirect_uri)?;
+            }
+            Ok(())
+        }
+        Some(OFFICE) => {
+            if validate_office_cas_hop(&parsed)? {
+                return Ok(());
+            }
+            if parsed.path() == DINGTALK_CALLBACK_PATH {
+                let q = parse_unique_query(parsed.query()).map_err(|_| {
+                    OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse)
+                })?;
+                if q.get("state").map(String::as_str) != Some(expected_state) {
+                    return Err(OAuthDiscoveryError::flow(
+                        OAuthDiscoveryDetail::InvalidOAuthState,
+                    ));
+                }
+                if !q.get("code").is_some_and(|c| is_safe_oauth_param(c, 1024)) {
+                    return Err(OAuthDiscoveryError::flow(
+                        OAuthDiscoveryDetail::UnexpectedResponse,
+                    ));
+                }
+                return Ok(());
+            }
+            Err(OAuthDiscoveryError::flow(
+                OAuthDiscoveryDetail::UnexpectedUrl,
+            ))
+        }
+        _ => Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedUrl,
+        )),
+    }
+}
+
+/// Restrict CAS-cookie login redirects strictly to `of.swu.edu.cn` CAS/service-return/landing hops.
+pub fn validate_office_cookie_redirect_hop(raw: &str) -> Result<(), OAuthDiscoveryError> {
+    let parsed = parse_strict_https_url(raw, &[OFFICE])
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedUrl))?;
+    if validate_office_cas_hop(&parsed)? {
+        Ok(())
+    } else {
+        Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedUrl,
+        ))
+    }
 }
 
 /// Resolve and validate one hop inside an authentication redirect chain.

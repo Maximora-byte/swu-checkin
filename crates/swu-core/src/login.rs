@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use reqwest::blocking::{Client, ClientBuilder};
-use reqwest::header::{COOKIE, HeaderValue, LOCATION, SET_COOKIE};
+use reqwest::header::{COOKIE, HOST, HeaderName, HeaderValue, LOCATION, SET_COOKIE};
 use serde_json::Value;
 use url::Url;
 
@@ -415,10 +415,72 @@ impl SessionCookieJar {
     }
 }
 
+fn is_valid_http_token(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b))
+}
+
+fn is_valid_cookie_value(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic() && b != b';')
+}
+
+/// Parse and allowlist SWU office CAS cookies (`TGC`, `CASTGC`, `SESSION`, `JSESSIONID`)
+/// from a transient `Cookie` header string.
+pub fn parse_office_cas_cookies(raw: &str) -> Result<Vec<(String, String)>, AuthError> {
+    if raw.is_empty()
+        || raw.len() > 4096
+        || !raw.is_ascii()
+        || raw.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err(AuthError::from(AuthFailureReason::TokenExchangeFailed));
+    }
+    let trimmed = raw.trim();
+    let body = if trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cookie:"))
+    {
+        trimmed[7..].trim()
+    } else {
+        trimmed
+    };
+    if body.is_empty() {
+        return Err(AuthError::from(AuthFailureReason::TokenExchangeFailed));
+    }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for segment in body.split(';') {
+        let seg = segment.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        let Some((raw_name, raw_value)) = seg.split_once('=') else {
+            return Err(AuthError::from(AuthFailureReason::TokenExchangeFailed));
+        };
+        let name = raw_name.trim();
+        let value = raw_value.trim();
+        if !is_valid_http_token(name) || !is_valid_cookie_value(value) {
+            return Err(AuthError::from(AuthFailureReason::TokenExchangeFailed));
+        }
+        if matches!(name, "TGC" | "CASTGC" | "SESSION" | "JSESSIONID") {
+            if let Some(existing) = pairs.iter_mut().find(|(k, _)| k == name) {
+                existing.1 = value.to_owned();
+            } else {
+                pairs.push((name.to_owned(), value.to_owned()));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Err(AuthError::from(AuthFailureReason::TokenExchangeFailed));
+    }
+    Ok(pairs)
+}
+
 #[derive(Clone)]
 pub struct AuthHttpRequest {
     pub method: &'static str,
     pub url: String,
+    pub headers: BTreeMap<String, String>,
     pub form: Option<BTreeMap<String, String>>,
     pub max_bytes: usize,
 }
@@ -466,6 +528,8 @@ impl std::error::Error for AuthSessionError {}
 
 pub trait AuthHttpSession {
     fn execute(&mut self, request: AuthHttpRequest) -> Result<AuthHttpResponse, AuthSessionError>;
+
+    fn seed_office_cas_cookies(&mut self, _pairs: &[(String, String)]) {}
 }
 
 pub struct ReqwestAuthSession {
@@ -503,6 +567,20 @@ impl AuthHttpSession for ReqwestAuthSession {
             "POST" => self.client.post(parsed_url.clone()),
             _ => return Err(AuthSessionError::Network),
         };
+        for (name, value) in &request.headers {
+            if name.eq_ignore_ascii_case("host") || name.eq_ignore_ascii_case("cookie") {
+                continue;
+            }
+            let header_name =
+                HeaderName::from_bytes(name.as_bytes()).map_err(|_| AuthSessionError::Network)?;
+            if header_name == HOST || header_name == COOKIE {
+                continue;
+            }
+            let mut header_value =
+                HeaderValue::from_str(value).map_err(|_| AuthSessionError::Network)?;
+            header_value.set_sensitive(true);
+            builder = builder.header(header_name, header_value);
+        }
         if let Some(cookie_value) = self.cookies.cookie_header(&parsed_url)
             && let Ok(mut hv) = HeaderValue::from_str(&cookie_value)
         {
@@ -546,24 +624,46 @@ impl AuthHttpSession for ReqwestAuthSession {
             body,
         })
     }
+
+    fn seed_office_cas_cookies(&mut self, pairs: &[(String, String)]) {
+        let office_login_url = Url::parse("https://of.swu.edu.cn/cas/login").expect("valid URL");
+        for (name, value) in pairs {
+            if is_valid_http_token(name) && is_valid_cookie_value(value) {
+                self.cookies.store_from_header(
+                    &office_login_url,
+                    &format!("{name}={value}; Path=/; Secure"),
+                );
+            }
+        }
+    }
 }
 
-fn map_session_err(err: AuthSessionError) -> AuthError {
+pub(crate) fn map_session_err(err: AuthSessionError) -> AuthError {
     match err {
         AuthSessionError::Network => AuthError::from(AuthFailureReason::NetworkError),
         AuthSessionError::ResponseTooLarge => AuthError::from(AuthFailureReason::OAuthFlowChanged),
     }
 }
 
-fn session_get(
+pub(crate) fn session_get(
     session: &mut dyn AuthHttpSession,
     url: &str,
+    max_bytes: usize,
+) -> Result<AuthHttpResponse, AuthError> {
+    session_get_with_headers(session, url, BTreeMap::new(), max_bytes)
+}
+
+pub(crate) fn session_get_with_headers(
+    session: &mut dyn AuthHttpSession,
+    url: &str,
+    headers: BTreeMap<String, String>,
     max_bytes: usize,
 ) -> Result<AuthHttpResponse, AuthError> {
     session
         .execute(AuthHttpRequest {
             method: "GET",
             url: url.to_owned(),
+            headers,
             form: None,
             max_bytes,
         })
@@ -575,17 +675,27 @@ fn session_post(
     url: &str,
     form: BTreeMap<String, String>,
 ) -> Result<AuthHttpResponse, AuthError> {
+    session_post_with_headers(session, url, BTreeMap::new(), form)
+}
+
+pub(crate) fn session_post_with_headers(
+    session: &mut dyn AuthHttpSession,
+    url: &str,
+    headers: BTreeMap<String, String>,
+    form: BTreeMap<String, String>,
+) -> Result<AuthHttpResponse, AuthError> {
     session
         .execute(AuthHttpRequest {
             method: "POST",
             url: url.to_owned(),
+            headers,
             form: Some(form),
             max_bytes: MAX_AUTH_RESPONSE_BYTES,
         })
         .map_err(map_session_err)
 }
 
-fn ensure_http_ok(status: u16) -> Result<(), AuthError> {
+pub(crate) fn ensure_http_ok(status: u16) -> Result<(), AuthError> {
     if (200..=299).contains(&status) {
         Ok(())
     } else {
@@ -717,6 +827,7 @@ fn fetch_captcha(
         .execute(AuthHttpRequest {
             method: "GET",
             url: captcha_url.to_owned(),
+            headers: BTreeMap::new(),
             form: None,
             max_bytes: MAX_CAPTCHA_BYTES,
         })
@@ -897,8 +1008,15 @@ pub fn authenticate_token_with_session(
         .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
 
     // Step 7c: Exchange ticket for fighter-auth-token.
+    exchange_st_for_token(session, &token_st)
+}
+
+pub(crate) fn exchange_st_for_token(
+    session: &mut dyn AuthHttpSession,
+    ticket_st: &str,
+) -> Result<String, AuthError> {
     let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("token", &token_st)
+        .append_pair("token", ticket_st)
         .append_pair("remember", "true")
         .finish();
     let exchange_url = format!("{TOKEN_EXCHANGE_URL}?{query}");
@@ -1151,5 +1269,100 @@ mod tests {
             body,
             "IDToken1=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&IDToken2=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&IDToken3=&SunQueryParamsString=c2VydmljZT1pbml0U2VydmljZQ%3D%3D&encoded=true&goto=aHR0cDovL2lkbS9hPTErMi8zPQ%3D%3D&gotoOnFail=&gx_charset=UTF-8&validateCode=1234"
         );
+    }
+
+    #[test]
+    fn reqwest_session_seeds_host_only_office_cookies_and_filters_unsafe_headers() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let mut session = ReqwestAuthSession {
+            client: configure_auth_client_builder(
+                Client::builder().no_proxy(),
+                Duration::from_secs(5),
+            )
+            .build()
+            .unwrap(),
+            cookies: SessionCookieJar::default(),
+        };
+        session.seed_office_cas_cookies(&[
+            ("TGC".to_owned(), "tgt-secret".to_owned()),
+            ("SESSION".to_owned(), "sess-secret".to_owned()),
+            ("BAD".to_owned(), "evil; Domain=swu.edu.cn".to_owned()),
+        ]);
+
+        let office_https = Url::parse("https://of.swu.edu.cn/cas/login").unwrap();
+        let office_http = Url::parse("http://of.swu.edu.cn/cas/login").unwrap();
+        let uaaap_https = Url::parse("https://uaaap.swu.edu.cn/cas/login").unwrap();
+        let idm_https = Url::parse("https://idm.swu.edu.cn/am/UI/Login").unwrap();
+
+        assert_eq!(
+            session.cookies.cookie_header(&office_https).as_deref(),
+            Some("TGC=tgt-secret; SESSION=sess-secret")
+        );
+        assert_eq!(session.cookies.cookie_header(&office_http), None);
+        assert_eq!(session.cookies.cookie_header(&uaaap_https), None);
+        assert_eq!(session.cookies.cookie_header(&idm_https), None);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+            raw
+        });
+
+        let mut headers = BTreeMap::new();
+        headers.insert("Host".to_owned(), "evil.invalid".to_owned());
+        headers.insert("Cookie".to_owned(), "INJECTED=evil".to_owned());
+        headers.insert("cookie".to_owned(), "injected2=evil".to_owned());
+        headers.insert(
+            "Referer".to_owned(),
+            "https://login.dingtalk.com/login/qrcode.htm".to_owned(),
+        );
+        headers.insert("X-Requested-With".to_owned(), "XMLHttpRequest".to_owned());
+
+        let req = AuthHttpRequest {
+            method: "GET",
+            url: format!("http://{addr}/test"),
+            headers,
+            form: None,
+            max_bytes: 1024,
+        };
+        assert!(!format!("{req:?}").contains("evil"));
+        assert!(!format!("{req:?}").contains("qrcode.htm"));
+
+        let resp = session.execute(req).unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"ok");
+
+        let raw_text = String::from_utf8(handle.join().unwrap()).unwrap();
+        let lower_head = raw_text
+            .split_once("\r\n\r\n")
+            .unwrap()
+            .0
+            .to_ascii_lowercase();
+        assert!(!lower_head.contains("host: evil.invalid"));
+        assert!(!lower_head.contains("injected=evil"));
+        assert!(!lower_head.contains("injected2=evil"));
+        assert!(lower_head.contains("referer: https://login.dingtalk.com/login/qrcode.htm"));
+        assert!(lower_head.contains("x-requested-with: xmlhttprequest"));
     }
 }

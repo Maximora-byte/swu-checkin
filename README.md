@@ -24,6 +24,7 @@
 - **单文件零依赖交付，体积缩减 80%–88%**：Windows 含 OCR 便携版 ≤ 35 MiB、Linux 含 OCR CLI ≤ 25 MiB（零 OCR 版仅 ~2.6 MiB）、macOS `.app` 含 OCR ≤ 35 MiB、Android 剥离 Chaquopy/CPython 改为 16 KB 页对齐 Rust UniFFI，彻底无需在终端部署 Python、`uv` 或虚拟环境。
 - **懒加载 OCR 与运行期供应链防篡改**：桌面端与 `with-ocr` CLI 内置 `ddddocr 1.6.1` 同源模型与 `ONNX Runtime 1.23.2`（`OnceLock` 按需懒加载，`status`、`notify` 或已持有有效缓存 token 时完全不加载 ORT），打开模型前强制执行防符号链接句柄检查与 `SHA-256` 校验。
 - **原生桌面与无黑框定时调度**：Windows / macOS 采用 Slint `1.16.1` 中文原生窗口；Windows 通过原生 COM `ITaskService` 探测计划任务并在入口短路 `--scheduled`，彻底消除定时触发控制台黑框，并与 `v2.4.1` 共用安装 ID 和 `%LOCALAPPDATA%\SWUCheckin` 凭据目录。
+- **内置无浏览器应急授权（CLI / 桌面端）**：CLI 新增 `qr-login`（纯终端 UTF-8 二维码扫码，单次上限 120 秒）与 `import-cookie`（适配 Safari 与短信/邮箱验证码登录，仅内存提取白名单 CAS Cookie 换取令牌后立即丢弃），Windows / macOS 桌面端内置「钉钉扫码登录」、「导入令牌/Cookie…」与「清除临时令牌」。均纯 HTTPS 直连并校验 `student_id == SWUDK_USERNAME`，绝不自动读取系统浏览器 Cookie 数据库；所得 `fighter-auth-token` 实测有效期约 **2 小时**，仅作学校统一认证故障期应急，日常定时仍应使用账号密码。
 - **跨版本兼容与安全边界**：
   - 提交后严格回读学校接口确认，HTTP 200 不会直接判为成功；
   - 动态发现并校验 SWU OAuth/CAS 登录链，异常主机/重定向/结构均 Fail-Closed；
@@ -72,6 +73,8 @@ swu-checkin doctor         # 7 项只读诊断，不读写 token cache
 swu-checkin probe          # 登录并只读检查当前业务状态，不提交
 swu-checkin run            # 正式签到；有瞬时失败重试和运行锁
 swu-checkin status         # 只读本地状态文件，不发网络请求
+swu-checkin qr-login       # 终端绘制钉钉二维码扫码登录（≤120 秒），校验学号后写入缓存
+swu-checkin import-cookie  # 交互读取浏览器 CAS Cookie 换取令牌（仅内存使用、不落盘）
 swu-checkin run --json     # 完成业务执行时输出 schema v1 JSON
 swu-checkin probe --json   # probe 的 schema v1 JSON，不提交签到
 ```
