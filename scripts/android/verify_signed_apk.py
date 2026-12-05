@@ -19,8 +19,8 @@ else:
 
 APP_ID = "io.github.maximorabyte.swucheckin"
 ROOT = Path(__file__).resolve().parents[2]
-VERSION_NAME = "2.0.1"
-VERSION_CODE = 12
+VERSION_NAME = "2.0.2"
+VERSION_CODE = 13
 SYNTHETIC_SYMBOL_MARKERS = (
     "debug_lock_try_once",
     "debug_lock_hold",
@@ -61,7 +61,7 @@ def _expected_project_version() -> str:
     cargo_manifest = ROOT / "Cargo.toml"
     if cargo_manifest.is_file():
         return tomllib.loads(cargo_manifest.read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    return "3.0.1"
+    return "3.1.0"
 
 
 def _reject_synthetic_symbols(data: bytes) -> None:

@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Rust CLI Release tag（默认使用 vars.SWU_RUST_CLI_TAG 或 v3.0.1）"
+        description: "Rust CLI Release tag（默认使用 vars.SWU_RUST_CLI_TAG 或 v3.1.0）"
         required: false
-        default: "v3.0.1"
+        default: "v3.1.0"
         type: string
       variant:
         description: "发行包类型"
@@ -65,7 +65,7 @@ jobs:
           VAR_RELEASE_TAG: ${{ vars.SWU_RUST_CLI_TAG }}
           CLI_VARIANT: ${{ inputs.variant || 'with-ocr' }}
         run: |
-          release_tag="${INPUT_RELEASE_TAG:-${VAR_RELEASE_TAG:-v3.0.1}}"
+          release_tag="${INPUT_RELEASE_TAG:-${VAR_RELEASE_TAG:-v3.1.0}}"
           arch="$(uname -m)"
           case "$arch" in
             x86_64|aarch64) ;;

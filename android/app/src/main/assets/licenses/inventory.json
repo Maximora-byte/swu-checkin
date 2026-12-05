@@ -375,7 +375,7 @@
       "path": "assets/licenses/NOTICE.txt",
       "sha256": "6da178e23dc8eb06ae31444232ab45b2a9e35ea022c395353161cd265b3d3bfc",
       "component": "SWUCheckin Android notice",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "source": "repository:android/app/src/main/assets/licenses/NOTICE.txt"
     },
     {
@@ -1894,7 +1894,7 @@
       "path": "assets/licenses/SWUCheckin-LICENSE.txt",
       "sha256": "1eba7a8119e7ed06ab0a3e993d9215e73bdf8d435eb50036abb0d894754d1d30",
       "component": "SWUCheckin",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "source": "repository:LICENSE"
     },
     {
@@ -4584,7 +4584,7 @@
     },
     {
       "name": "swu-android-ffi",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "license": "LicenseRef-MatchAll",
       "license_files": [
         "assets/licenses/SWUCheckin-LICENSE.txt"
@@ -4592,7 +4592,7 @@
     },
     {
       "name": "swu-core",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "license": "LicenseRef-MatchAll",
       "license_files": [
         "assets/licenses/SWUCheckin-LICENSE.txt"
@@ -4600,7 +4600,7 @@
     },
     {
       "name": "swu-platform",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "license": "LicenseRef-MatchAll",
       "license_files": [
         "assets/licenses/SWUCheckin-LICENSE.txt"

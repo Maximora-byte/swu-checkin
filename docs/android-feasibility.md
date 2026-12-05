@@ -1,7 +1,7 @@
 # Android 运行环境与历史验收
 
 > [!NOTE]
-> 本文主要记录 `0.1.x`–`1.1.x`（Chaquopy/Python）时期的运行环境与历史验收基线；自 **`2.0.0+`（当前 `2.0.1 / versionCode=12`）起，Android 已切换为 Rust UniFFI 原生绑定**（`crates/swu-android-ffi`），当前客户端说明、16 KB 对齐构建与许可清单见 **[Android 手动客户端指南](android-client.md)** 与 **[v3.0.1 发行说明](releases/v3.0.1.md)**，旧 Python 版实现归档于 `archive/python-v2.4.1` 分支及 `v2.4.1` tag。
+> 本文主要记录 `0.1.x`–`1.1.x`（Chaquopy/Python）时期的运行环境与历史验收基线；自 **`2.0.0+`（当前 `2.0.2 / versionCode=13`）起，Android 已切换为 Rust UniFFI 原生绑定**（`crates/swu-android-ffi`），当前客户端说明、16 KB 对齐构建与许可清单见 **[Android 手动客户端指南](android-client.md)** 与 **[v3.1.0 发行说明](releases/v3.1.0.md)**，旧 Python 版实现归档于 `archive/python-v2.4.1` 分支及 `v2.4.1` tag。
 
 本文记录 Android 移植的运行环境验证和历史验收（原 `1.1.4` 阶段）：当时源码为 [1.1.4 手动客户端](android-client.md)，增加原创图标、浅深色卡片界面和可读的检测结果；沿用独立包名、持久签名非调试构建与完整许可核验。业务 UI 支持登录、人工验证码、加密账号、只读查询和确认后的手动签到。启动不会联网；环境检测页不接触账号或学校服务，公共 HTTPS 检查仅访问 `https://www.python.org/robots.txt`。
 
