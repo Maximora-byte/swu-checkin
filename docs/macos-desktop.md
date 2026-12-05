@@ -1,10 +1,10 @@
-# macOS 桌面预览版（`v3.0.1` Rust 原生版）
+# macOS 桌面预览版（`v3.1.0` Rust 原生版）
 
-这是 MatchAll 维护的 macOS 15 Rust + Slint 手动桌面预览，项目版本 **3.0.1**。Apple Silicon 与 Intel 压缩包见 **[v3.0.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.0.1)**，文件名保留 `preview`。采用 `ad-hoc` 签名，没有 Developer ID 或苹果公证；即使所属 Release 为正式版，macOS 附件仍是预览，首次打开可能受 Gatekeeper 限制。它不创建后台任务或修改学校接口。见 [v3.0.1 版本说明](releases/v3.0.1.md)。
+这是 MatchAll 维护的 macOS 15 Rust + Slint 手动桌面预览，项目版本 **3.1.0**。Apple Silicon 与 Intel 压缩包见 **[v3.1.0](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.0)**，文件名保留 `preview`。采用 `ad-hoc` 签名，没有 Developer ID 或苹果公证；即使所属 Release 为正式版，macOS 附件仍是预览，首次打开可能受 Gatekeeper 限制。它不创建后台任务或修改学校接口。见 [v3.1.0 版本说明](releases/v3.1.0.md)。
 
 ## 支持范围与交付
 
-- **Slint `1.16.1` 中文原生窗口**（“关于”弹窗内置 `AboutSlint` 署名组件）直接调用 `swu-core` 与 `swu-ocr`，内置 **ONNX Runtime `1.23.2`（`libonnxruntime.dylib`）与 `ddddocr 1.6.1` 同源 OCR 资产**（包体 `≤ 35 MiB`），另同步提供独立无 OCR 命令行 tarball `swu-checkin-3.0.1-macos15-<arch>.tar.gz`（`≤ 6 MiB`）；
+- **Slint `1.16.1` 中文原生窗口**（“关于”弹窗内置 `AboutSlint` 署名组件）直接调用 `swu-core` 与 `swu-ocr`，内置 **ONNX Runtime `1.23.2`（`libonnxruntime.dylib`）与 `ddddocr 1.6.1` 同源 OCR 资产**（包体 `≤ 35 MiB`），另同步提供独立无 OCR 命令行 tarball `swu-checkin-3.1.0-macos15-<arch>.tar.gz`（`≤ 6 MiB`）；
 - 分别在 GitHub-hosted **macOS 15 arm64** 和 **macOS 15 Intel x86_64** runner 原生构建 `.app`，归档为保留符号链接的 ZIP；不是 universal2，也没有承诺 Rosetta 支持；
 - 声明最低 macOS 15.0；产物为 **`ad-hoc` 签名**、没有 Apple Developer ID 签名或公证；
 - 不提供自动签到或只读定时：`--scheduled` 在 macOS 严格退出码 `1`，不读取账号、不访问学校；

@@ -3,13 +3,13 @@
 本文档说明 `Maximora-byte/swu-checkin` 从 Python 2.4.1 / Chaquopy / PyInstaller 基线向 Rust 工作区（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104) 合入 `7640cdc` → 预发布 [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md) → 生产切换 [`v3.0.0`](v3.0.0.md)）的架构依据、实测指标对照、兼容保证、四阶段切换路线、平台回滚方案与发布治理边界。
 
 > [!IMPORTANT]
-> **Phase C 默认切换已在 [`v3.0.0`](v3.0.0.md) 落地，并于 [`v3.0.1`](v3.0.1.md) 补全 CAS `Set-Cookie: Expires` 处理**：`.github/workflows/release.yml` 与 `.github/workflows/checkin.yml` 已正式切换为原生 Rust 流水线，当前工作区版本为 **3.0.1**（Android **2.0.1 / versionCode=12**）。当前处于 **Phase D（Python 弃用观察窗与清理准备）**。
+> **Phase C 默认切换已在 [`v3.0.0`](v3.0.0.md) 落地，Phase D Python 归档与纯 Rust 主线收口及纯协议钉钉扫码 / Cookie 兜底随 [`v3.1.0`](v3.1.0.md) 完成**：`.github/workflows/release.yml` 与 `.github/workflows/checkin.yml` 已全面采用原生 Rust 流水线，当前工作区版本为 **3.1.0**（Android **2.0.2 / versionCode=13**）。
 
 ---
 
 ## 1. Rust Workspace 架构总览
 
-根 `Cargo.toml` 统一管理 7 个成员 crate（`v3.0.0` 起切入主线，当前 `version = "3.0.1"`、`edition = "2024"`、`rust-version = "1.89"`、`[profile.release]` 启用 `opt-level = "z"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "unwind"`）：
+根 `Cargo.toml` 统一管理 7 个成员 crate（`v3.0.0` 起切入主线，当前 `version = "3.1.0"`、`edition = "2024"`、`rust-version = "1.89"`、`[profile.release]` 启用 `opt-level = "z"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "unwind"`）：
 
 | Crate | 职责 | 关键约束与隔离门禁 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@
 - **macOS 桌面预览**：
   - 沿用默认文件型钥匙串项（service `io.github.maximora-byte.swu-checkin.desktop-preview`，account `desktop-credentials-v1`），遇重复项只更新不先删后建；认证令牌仅驻留 `MemoryTokenStore`；`--scheduled` 固定退出码 `1`；“关于”弹窗内置 `AboutSlint` 组件（`LicenseRef-Slint-Royalty-free-2.0`）。
 - **Android 客户端**：
-  - 沿用正式包名 `io.github.maximorabyte.swucheckin`（`v3.0.0` 切至 `2.0.0 / code11`，当前 `v3.0.1` 为 `versionName = "2.0.1"`、`versionCode = 12`、`minSdk = 24`、`targetSdk = 36`），`SecureAccountStore`（AndroidKeyStore AES-256-GCM + AAD，位于 `noBackupFilesDir`）保持不变；同持久证书从 `1.1.4` / `2.0.0` 覆盖升级可直接解密既有保存账号。
+  - 沿用正式包名 `io.github.maximorabyte.swucheckin`（`v3.0.0` 切至 `2.0.0 / code11`、`v3.0.1` 切至 `2.0.1 / code12`，当前 `v3.1.0` 为 `versionName = "2.0.2"`、`versionCode = 13`、`minSdk = 24`、`targetSdk = 36`），`SecureAccountStore`（AndroidKeyStore AES-256-GCM + AAD，位于 `noBackupFilesDir`）保持不变；同持久证书从 `1.1.4` / `2.0.0` / `2.0.1` 覆盖升级可直接解密既有保存账号。
 
 ---
 
@@ -111,15 +111,15 @@
 ### Phase C：切换默认工作流与正式 Tag 发布（已在 `v3.0.0` 完成）
 
 - **默认切换动作**：
-  - [`.github/workflows/checkin.yml`](../../.github/workflows/checkin.yml) 已切换为下载并验证 `SHA256SUMS.txt` 后的 Rust Linux `with-ocr` CLI（当前默认 `v3.0.1`，保留 `workflow_dispatch` 与每日三时段 `schedule`）。
+  - [`.github/workflows/checkin.yml`](../../.github/workflows/checkin.yml) 已切换为下载并验证 `SHA256SUMS.txt` 后的 Rust Linux `with-ocr` CLI（当前默认 `v3.1.0`，保留 `workflow_dispatch` 与每日三时段 `schedule`）。
   - [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 已切换为调用 `rust-cli.yml`、`windows-desktop-rust.yml`、`macos-desktop-rust.yml`、`android-feasibility.yml` 并经 `stage_rust_assets.py`（29 文件暂存）生成正式 Draft Release。
-  - 工作区统一晋升至 `3.0.0`（Android `2.0.0 / versionCode=11`）并打上 `v3.0.0` tag；随后在 [`v3.0.1`](v3.0.1.md) 修复首次无缓存登录 `Set-Cookie: Expires` 清理问题（Android `2.0.1 / versionCode=12`），本机持久签名库签出对应正式 APK 并经 `scripts/android/verify_signed_apk.py` 校验，并入正式发行（共 34 个资产）后发布为 `Latest Release`。
-  - 全部文档与 [`docs/agent-deployment.md`](../agent-deployment.md)（AI Agent 一键部署协议）已同步刷新；主生产服务器在无缓存全新登录验证通过后切换至 `v3.0.1`。
+  - 工作区统一晋升至 `3.0.0`（Android `2.0.0 / versionCode=11`）并打上 `v3.0.0` tag；随后在 [`v3.0.1`](v3.0.1.md) 修复首次无缓存登录 `Set-Cookie: Expires` 清理问题（Android `2.0.1 / versionCode=12`），主生产服务器切换至 `v3.0.1`；当前 [`v3.1.0`](v3.1.0.md) 进一步合入纯协议钉钉扫码与浏览器 Cookie 应急兜底（Android `2.0.2 / versionCode=13`）。
+  - 全部文档与 [`docs/agent-deployment.md`](../agent-deployment.md)（AI Agent 一键部署协议）已同步刷新至 `v3.1.0`。
 
-### Phase D：Python 弃用观察窗与清理（当前阶段）
+### Phase D：Python 归档与纯 Rust 主线收口（已完成，PR `#108`）
 
-- **观察期**：继续保留 Python `src/swu_checkin` 源码、兼容测试与 `diff_cli.py` 契约比对及历史 `v2.4.1` / `rust-v2.4.1-pre.1` tag 一段明确观察期；**严禁改写历史 Python 版 tag 的原始资产与校验和**。
-- **收尾清理**：在观察期无回退且各平台稳定运行后，择机在单独 PR 中下线过渡性灰度工作流（如单独的 `checkin-rust.yml` 冗余副本）及已退役的 Python 桌面打包旧脚本。
+- **历史归档保留**：末代 Python `v2.4.1` 源码、旧测试与打包脚本已完整归档于不可变只读分支 `archive/python-v2.4.1` 及标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)（连同 [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md) 保留溯源）；**严禁改写历史归档分支与 Python 版 tag 的原始资产与校验和**。
+- **主线清理**：已在 [PR #108](https://github.com/Maximora-byte/swu-checkin/pull/108)（commit `d490754`）从 `main` 移除旧 Python 业务代码及冗余打包/灰度工作流，精简 `pyproject.toml` 与 `uv.lock` 为轻量 CI / 发布校验工具环境；[PR #110](https://github.com/Maximora-byte/swu-checkin/pull/110)（commit `2a46dff`）合入纯协议钉钉扫码与 Cookie 兜底并纳入 `v3.1.0`。
 
 ---
 
