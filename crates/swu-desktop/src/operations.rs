@@ -5,14 +5,17 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
 use swu_core::login::CaptchaProvider;
 use swu_core::models::{CheckinResult, RunMode};
+use swu_core::qr_login::{QrLoginConfig, QrLoginError, QrLoginEvent, authenticate_dingtalk_qr};
 use swu_core::service::{
-    CheckinService, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_DELAY_SECS, TokenStore,
+    CachedToken, CheckinService, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_DELAY_SECS, ImportTokenError,
+    TokenStore,
 };
 use swu_core::status::CheckinStatus;
 use swu_platform::lock::RuntimeLock;
@@ -100,12 +103,38 @@ impl std::error::Error for OperationError {}
 
 type ServiceCustomizer = Arc<dyn Fn(CheckinService) -> CheckinService + Send + Sync>;
 type StatusRecorder = Arc<dyn Fn(&Path, CheckinStatus) -> Result<(), ()> + Send + Sync>;
+pub type QrAuthenticator = Arc<
+    dyn Fn(&AtomicBool, &mut dyn FnMut(QrLoginEvent)) -> Result<String, QrLoginError> + Send + Sync,
+>;
+
+const fn map_import_token_error(err: ImportTokenError) -> DesktopError {
+    let code = match err {
+        ImportTokenError::Auth(_) => DesktopErrorCode::SessionImportRejected,
+        ImportTokenError::Store(_) => DesktopErrorCode::SessionStoreFailed,
+    };
+    DesktopError::new(code)
+}
+
+const fn map_qr_login_error(err: QrLoginError) -> DesktopError {
+    let code = match err {
+        QrLoginError::Cancelled => DesktopErrorCode::QrLoginCancelled,
+        QrLoginError::Expired => DesktopErrorCode::QrLoginExpired,
+        QrLoginError::DiscoveryFailed
+        | QrLoginError::GenerateFailed
+        | QrLoginError::CallbackRejected
+        | QrLoginError::UntrustedRedirect
+        | QrLoginError::TokenExchangeFailed
+        | QrLoginError::NetworkError => DesktopErrorCode::QrLoginFailed,
+    };
+    DesktopError::new(code)
+}
 
 pub struct DesktopOperations {
     root: PathBuf,
     token_store: Arc<dyn TokenStore>,
     captcha_provider: Option<Arc<dyn CaptchaProvider>>,
     service_customizer: Option<ServiceCustomizer>,
+    qr_authenticator: Option<QrAuthenticator>,
     lock_path: Option<PathBuf>,
     probe_only: Option<bool>,
     status_recorder: Option<StatusRecorder>,
@@ -130,6 +159,7 @@ impl DesktopOperations {
             token_store,
             captcha_provider: None,
             service_customizer: None,
+            qr_authenticator: None,
             lock_path: None,
             probe_only: None,
             status_recorder: None,
@@ -160,6 +190,17 @@ impl DesktopOperations {
         customizer: impl Fn(CheckinService) -> CheckinService + Send + Sync + 'static,
     ) -> Self {
         self.service_customizer = Some(Arc::new(customizer));
+        self
+    }
+
+    pub fn with_qr_authenticator(
+        mut self,
+        hook: impl Fn(&AtomicBool, &mut dyn FnMut(QrLoginEvent)) -> Result<String, QrLoginError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.qr_authenticator = Some(Arc::new(hook));
         self
     }
 
@@ -221,10 +262,89 @@ impl DesktopOperations {
         service
     }
 
+    pub fn bound_session(&self, username: &str) -> Option<CachedToken> {
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.token_store
+            .get(trimmed)
+            .ok()
+            .flatten()
+            .filter(|record| record.student_id == trimmed && !record.token.is_empty())
+    }
+
+    pub fn has_cached_token(&self, username: &str) -> bool {
+        self.bound_session(username).is_some()
+    }
+
+    pub fn clear_cached_token(&self, username: &str) -> Result<(), DesktopError> {
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            return Err(DesktopError::new(DesktopErrorCode::CredentialsEmpty));
+        }
+        self.token_store
+            .delete(trimmed)
+            .map_err(|_| DesktopError::new(DesktopErrorCode::SessionClearFailed))
+    }
+
+    pub fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            return Err(DesktopError::new(DesktopErrorCode::CredentialsEmpty));
+        }
+        self.build_service()
+            .import_auth_token(trimmed, token)
+            .map(|_| ())
+            .map_err(map_import_token_error)
+    }
+
+    pub fn import_cas_cookie(&self, username: &str, raw_cookie: &str) -> Result<(), DesktopError> {
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            return Err(DesktopError::new(DesktopErrorCode::CredentialsEmpty));
+        }
+        self.build_service()
+            .import_from_cas_cookie(trimmed, raw_cookie)
+            .map(|_| ())
+            .map_err(map_import_token_error)
+    }
+
+    pub fn run_qr_login(
+        &self,
+        username: &str,
+        cancel: &AtomicBool,
+        on_event: &mut dyn FnMut(QrLoginEvent),
+    ) -> Result<(), DesktopError> {
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            return Err(DesktopError::new(DesktopErrorCode::CredentialsEmpty));
+        }
+        let qr_result = match &self.qr_authenticator {
+            Some(hook) => hook(cancel, on_event),
+            None => authenticate_dingtalk_qr(QrLoginConfig::default(), cancel, on_event),
+        };
+        let token = qr_result.map_err(map_qr_login_error)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(DesktopError::new(DesktopErrorCode::QrLoginCancelled));
+        }
+        self.import_auth_token(trimmed, &token)
+    }
+
     pub fn diagnose(&self, username: &str, password: &str) -> bool {
-        let report = self
-            .build_service()
-            .diagnose(username, password, false, false);
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let service = if password.is_empty() {
+            let Some(record) = self.bound_session(trimmed) else {
+                return false;
+            };
+            self.build_service().with_auth_token(Some(record.token))
+        } else {
+            self.build_service()
+        };
+        let report = service.diagnose(trimmed, password, false, false);
         report.authentication
             && report.leave_policy
             && report.student_profile
@@ -233,7 +353,7 @@ impl DesktopOperations {
     }
 
     pub fn probe(&self, username: &str, password: &str) -> CheckinResult {
-        self.build_service().run_probe(username, password)
+        self.build_service().run_probe(username.trim(), password)
     }
 
     pub fn check_in(
@@ -241,6 +361,10 @@ impl DesktopOperations {
         username: &str,
         password: &str,
     ) -> Result<CheckinResult, OperationError> {
+        let trimmed = username.trim();
+        if trimmed.is_empty() || (password.is_empty() && !self.has_cached_token(trimmed)) {
+            return Err(DesktopErrorCode::CredentialsEmpty.into());
+        }
         if self.is_probe_only() {
             return Err(OperationError::Desktop(DesktopError::new(
                 DesktopErrorCode::ReadonlyEnabled,
@@ -256,7 +380,7 @@ impl DesktopOperations {
             .ok_or(OperationError::LockBusy)?;
 
         let result = self.build_service().run_checkin(
-            username,
+            trimmed,
             password,
             DEFAULT_MAX_ATTEMPTS,
             DEFAULT_RETRY_DELAY_SECS,
@@ -325,7 +449,114 @@ fn parse_last_run_record(raw: &str) -> Result<Option<(String, CheckinResult)>, (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use swu_core::api_models::{DormitoryInfo, JsonId, LeaveRecords, StudentProfile, Transition};
+    use swu_core::auth::{AuthError, AuthFailureReason};
+    use swu_core::client::{ClientError, SwuApiClient};
+    use swu_core::service::MemoryTokenStore;
     use swu_ocr::{OcrConfig, OcrEngine, OcrError};
+
+    #[derive(Clone)]
+    struct StubClient {
+        student_id: String,
+        profile_error: Option<ClientError>,
+        submit_count: Arc<AtomicUsize>,
+        checked_in: Arc<Mutex<bool>>,
+    }
+
+    impl StubClient {
+        fn pending(student_id: &str) -> Self {
+            Self {
+                student_id: student_id.to_owned(),
+                profile_error: None,
+                submit_count: Arc::new(AtomicUsize::new(0)),
+                checked_in: Arc::new(Mutex::new(false)),
+            }
+        }
+
+        fn unauthorized() -> Self {
+            Self {
+                student_id: "unused".to_owned(),
+                profile_error: Some(ClientError::HttpStatus(401)),
+                submit_count: Arc::new(AtomicUsize::new(0)),
+                checked_in: Arc::new(Mutex::new(false)),
+            }
+        }
+    }
+
+    impl SwuApiClient for StubClient {
+        fn get_student_profile(&self) -> Result<StudentProfile, ClientError> {
+            if let Some(err) = &self.profile_error {
+                return Err(*err);
+            }
+            Ok(StudentProfile {
+                student_id: self.student_id.clone(),
+            })
+        }
+
+        fn get_dormitory_info(&self) -> Result<DormitoryInfo, ClientError> {
+            Ok(DormitoryInfo {
+                latitude: 29.8,
+                longitude: 106.4,
+                building: "橘园一舍".to_owned(),
+                room: "101".to_owned(),
+            })
+        }
+
+        fn get_transition(&self) -> Result<Option<Transition>, ClientError> {
+            if *self.checked_in.lock().unwrap() {
+                Ok(Some(Transition {
+                    record_id: Some(JsonId::Str("rec-1".to_owned())),
+                    form_id: Some(JsonId::Str("form-1".to_owned())),
+                    checkin_status: "已签到".to_owned(),
+                }))
+            } else {
+                Ok(Some(Transition {
+                    record_id: Some(JsonId::Str("rec-1".to_owned())),
+                    form_id: Some(JsonId::Str("form-1".to_owned())),
+                    checkin_status: "未签到".to_owned(),
+                }))
+            }
+        }
+
+        fn get_leave_record_set(&self) -> Result<LeaveRecords, ClientError> {
+            Ok(LeaveRecords::default())
+        }
+
+        fn submit_checkin_form(
+            &self,
+            _form_id: &JsonId,
+            _payload: &Value,
+        ) -> Result<Value, ClientError> {
+            self.submit_count.fetch_add(1, Ordering::Relaxed);
+            *self.checked_in.lock().unwrap() = true;
+            Ok(serde_json::json!({ "code": 200 }))
+        }
+    }
+
+    struct FailingTokenStore;
+
+    impl TokenStore for FailingTokenStore {
+        fn get(
+            &self,
+            _username: &str,
+        ) -> Result<Option<CachedToken>, swu_core::service::TokenStoreError> {
+            Ok(None)
+        }
+
+        fn save(
+            &self,
+            _username: &str,
+            _token: &str,
+            _student_id: &str,
+        ) -> Result<(), swu_core::service::TokenStoreError> {
+            Err(swu_core::service::TokenStoreError)
+        }
+
+        fn delete(&self, _username: &str) -> Result<(), swu_core::service::TokenStoreError> {
+            Err(swu_core::service::TokenStoreError)
+        }
+    }
 
     #[test]
     fn ocr_self_test_allows_unbundled_default_absence_and_fails_closed_otherwise() {
@@ -352,5 +583,227 @@ mod tests {
         std::fs::write(&config.charset_path, br#"["","a"]"#).unwrap();
         let engine = OcrEngine::new(config).unwrap();
         assert_eq!(eval_ocr_self_test(true, || Ok(engine)), Err(()));
+    }
+
+    #[test]
+    fn session_import_cookie_exchange_and_clear_map_closed_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryTokenStore::default());
+        let ops = DesktopOperations::new(dir.path().join("app"))
+            .with_token_store(Arc::clone(&store) as Arc<_>)
+            .with_service_customizer(|svc| {
+                svc.with_cookie_authenticator(|raw, _| {
+                    if raw.contains("TGC=valid") {
+                        Ok("cookie-derived-token".to_owned())
+                    } else {
+                        Err(AuthError::from(AuthFailureReason::CredentialRejected))
+                    }
+                })
+                .with_client_factory(|tok, _| {
+                    let student_id = match tok {
+                        "valid-token" | "cookie-derived-token" => "20260001",
+                        "other-token" => "20269999",
+                        _ => return Err(ClientError::HttpStatus(401)),
+                    };
+                    Ok(Box::new(StubClient::pending(student_id)))
+                })
+            });
+
+        assert_eq!(
+            ops.import_auth_token("   ", "valid-token")
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::CredentialsEmpty
+        );
+        assert_eq!(
+            ops.import_auth_token("20260001", "other-token")
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::SessionImportRejected
+        );
+        assert_eq!(
+            ops.import_cas_cookie("20260001", "TGC=expired")
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::SessionImportRejected
+        );
+        assert!(!ops.has_cached_token("20260001"));
+
+        ops.import_cas_cookie(" 20260001 ", "TGC=valid").unwrap();
+        assert!(ops.has_cached_token("20260001"));
+        assert_eq!(
+            ops.bound_session("20260001").unwrap().token,
+            "cookie-derived-token"
+        );
+
+        assert_eq!(
+            ops.clear_cached_token(" ").unwrap_err().code,
+            DesktopErrorCode::CredentialsEmpty
+        );
+        ops.clear_cached_token("20260001").unwrap();
+        assert!(!ops.has_cached_token("20260001"));
+
+        // Store errors map to SessionStoreFailed / SessionClearFailed.
+        let failing_ops = DesktopOperations::new(dir.path().join("failing"))
+            .with_token_store(Arc::new(FailingTokenStore))
+            .with_service_customizer(|svc| {
+                svc.with_client_factory(|_, _| Ok(Box::new(StubClient::pending("20260001"))))
+            });
+        assert_eq!(
+            failing_ops
+                .import_auth_token("20260001", "valid-token")
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::SessionStoreFailed
+        );
+        assert_eq!(
+            failing_ops.clear_cached_token("20260001").unwrap_err().code,
+            DesktopErrorCode::SessionClearFailed
+        );
+    }
+
+    #[test]
+    fn passwordless_diagnose_probe_and_checkin_use_bound_session_and_evict_expired_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryTokenStore::default());
+        let client = StubClient::pending("20260001");
+        let submits = Arc::clone(&client.submit_count);
+        let token_valid = Arc::new(AtomicBool::new(true));
+        let token_valid_flag = Arc::clone(&token_valid);
+
+        let ops = DesktopOperations::new(dir.path().join("app"))
+            .with_token_store(Arc::clone(&store) as Arc<_>)
+            .with_lock_path(dir.path().join("run.lock"))
+            .with_probe_only(false)
+            .with_service_customizer(move |svc| {
+                let c = client.clone();
+                let valid = Arc::clone(&token_valid_flag);
+                svc.with_client_factory(move |_, _| {
+                    if valid.load(Ordering::Acquire) {
+                        Ok(Box::new(c.clone()))
+                    } else {
+                        Ok(Box::new(StubClient::unauthorized()))
+                    }
+                })
+                .with_sleep(|_| {})
+            });
+
+        // Without password or cached token, all operations fail closed cleanly.
+        assert!(!ops.diagnose("20260001", ""));
+        assert_eq!(
+            ops.probe("20260001", "").code,
+            CheckinStatus::DataError.code()
+        );
+        assert_eq!(
+            ops.check_in("20260001", "").unwrap_err(),
+            OperationError::Desktop(DesktopError::new(DesktopErrorCode::CredentialsEmpty))
+        );
+        assert_eq!(submits.load(Ordering::Relaxed), 0);
+
+        // Import bound token -> passwordless diagnose, probe, and check_in all succeed.
+        ops.import_auth_token("20260001", "good-tok").unwrap();
+        assert!(ops.diagnose("20260001", ""));
+        let probe_ok = ops.probe("20260001", "");
+        assert_eq!(probe_ok.code, CheckinStatus::ProbePending.code());
+        assert_eq!(submits.load(Ordering::Relaxed), 0);
+
+        let checkin_ok = ops.check_in("20260001", "").unwrap();
+        assert_eq!(checkin_ok.code, CheckinStatus::Success.code());
+        assert_eq!(submits.load(Ordering::Relaxed), 1);
+
+        // Readonly mode still blocks passwordless check_in when cached token exists.
+        let ro_ops = DesktopOperations::new(dir.path().join("app"))
+            .with_token_store(Arc::clone(&store) as Arc<_>)
+            .with_lock_path(dir.path().join("run.lock"))
+            .with_probe_only(true);
+        assert_eq!(
+            ro_ops.check_in("20260001", "").unwrap_err(),
+            OperationError::Desktop(DesktopError::new(DesktopErrorCode::ReadonlyEnabled))
+        );
+
+        // Expired token: diagnose returns false WITHOUT mutating TokenStore,
+        // while probe evicts the expired cached token automatically on 401.
+        token_valid.store(false, Ordering::Release);
+        assert!(!ops.diagnose("20260001", ""));
+        assert!(ops.has_cached_token("20260001"));
+
+        let probe_expired = ops.probe("20260001", "");
+        assert_eq!(probe_expired.code, CheckinStatus::DataError.code());
+        assert!(!ops.has_cached_token("20260001"));
+    }
+
+    #[test]
+    fn qr_login_maps_events_errors_and_stores_validated_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryTokenStore::default());
+        let ops = DesktopOperations::new(dir.path().join("app"))
+            .with_token_store(Arc::clone(&store) as Arc<_>)
+            .with_service_customizer(|svc| {
+                svc.with_client_factory(|tok, _| {
+                    let student_id = if tok == "qr-ok" {
+                        "20260001"
+                    } else {
+                        "other-user"
+                    };
+                    Ok(Box::new(StubClient::pending(student_id)))
+                })
+            })
+            .with_qr_authenticator(|cancel, on_event| {
+                on_event(QrLoginEvent::QrReady {
+                    qr_url: "https://oapi.dingtalk.com/connect/qrcommit?code=abc".into(),
+                    expires_in_secs: 120,
+                });
+                if cancel.load(Ordering::Acquire) {
+                    return Err(QrLoginError::Cancelled);
+                }
+                on_event(QrLoginEvent::ScannedAwaitingConfirm);
+                on_event(QrLoginEvent::ExchangingToken);
+                Ok("qr-ok".to_owned())
+            });
+
+        let cancel = AtomicBool::new(false);
+        let mut events = Vec::new();
+        ops.run_qr_login("20260001", &cancel, &mut |ev| events.push(ev))
+            .unwrap();
+        assert_eq!(events.len(), 3);
+        assert!(ops.has_cached_token("20260001"));
+
+        // Student mismatch from QR token is rejected without saving.
+        assert_eq!(
+            ops.run_qr_login("20260002", &cancel, &mut |_| {})
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::SessionImportRejected
+        );
+        assert!(!ops.has_cached_token("20260002"));
+
+        // Cancellation, expiry, and network failure map to closed QR codes.
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(
+            ops.run_qr_login("20260001", &cancelled, &mut |_| {})
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::QrLoginCancelled
+        );
+
+        let expired_ops = DesktopOperations::new(dir.path().join("expired"))
+            .with_qr_authenticator(|_, _| Err(QrLoginError::Expired));
+        assert_eq!(
+            expired_ops
+                .run_qr_login("20260001", &AtomicBool::new(false), &mut |_| {})
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::QrLoginExpired
+        );
+
+        let failed_ops = DesktopOperations::new(dir.path().join("failed"))
+            .with_qr_authenticator(|_, _| Err(QrLoginError::NetworkError));
+        assert_eq!(
+            failed_ops
+                .run_qr_login("20260001", &AtomicBool::new(false), &mut |_| {})
+                .unwrap_err()
+                .code,
+            DesktopErrorCode::QrLoginFailed
+        );
     }
 }

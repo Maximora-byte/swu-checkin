@@ -18,6 +18,8 @@ export enum DialogKind {
     confirm-checkin,
     confirm-schedule,
     confirm-delete-credentials,
+    qr-login,
+    import-fallback,
     notice,
     about,
 }
@@ -25,9 +27,9 @@ export enum DialogKind {
 export component AppWindow inherits Window {
     title: root.window-title;
     preferred-width: 960px;
-    preferred-height: root.explicit-credentials ? 740px : 700px;
+    preferred-height: root.explicit-credentials ? 780px : 740px;
     min-width: 820px;
-    min-height: 620px;
+    min-height: root.explicit-credentials ? 695px : 655px;
     background: Theme.background;
     default-font-family: root.font-family;
     default-font-size: 13px;
@@ -47,6 +49,14 @@ export component AppWindow inherits Window {
     in-out property <string> status-pill-text: "就绪（未联网）";
     in-out property <PillKind> status-pill-kind: PillKind.idle;
 
+    in-out property <string> import-mode: "token";
+    in-out property <string> secret-input: "";
+    in-out property <image> qr-image;
+    in-out property <string> qr-status-text: "正在申请钉钉二维码…";
+    in-out property <bool> qr-can-refresh: false;
+    in-out property <bool> has-cached-token: false;
+    private property <image> empty-image;
+
     in-out property <string> schedule-selected-mode: "probe";
     in-out property <bool> schedule-checked: false;
     in-out property <bool> schedule-state-known: false;
@@ -64,6 +74,13 @@ export component AppWindow inherits Window {
     callback load-credentials-clicked();
     callback delete-credentials-requested();
     callback delete-credentials-confirmed();
+    callback username-changed();
+    callback qr-login-requested();
+    callback qr-refresh-requested();
+    callback qr-login-cancelled();
+    callback import-fallback-requested();
+    callback import-fallback-confirmed();
+    callback clear-token-clicked();
     callback probe-clicked();
     callback diagnose-clicked();
     callback status-clicked();
@@ -113,11 +130,30 @@ export component AppWindow inherits Window {
         root.active-dialog = DialogKind.about;
     }
 
+    public function open-qr-login() {
+        root.qr-image = root.empty-image;
+        root.qr-status-text = "正在向学校认证入口申请二维码…";
+        root.qr-can-refresh = false;
+        root.active-dialog = DialogKind.qr-login;
+    }
+
+    public function open-import-fallback() {
+        root.import-mode = "token";
+        root.secret-input = "";
+        root.active-dialog = DialogKind.import-fallback;
+    }
+
     public function close-dialog() {
         let was = root.active-dialog;
         root.active-dialog = DialogKind.none;
         if (was == DialogKind.confirm-schedule) {
             root.schedule-dialog-cancelled();
+        } else if (was == DialogKind.import-fallback) {
+            root.secret-input = "";
+        } else if (was == DialogKind.qr-login) {
+            root.qr-image = root.empty-image;
+            root.qr-can-refresh = false;
+            root.qr-login-cancelled();
         }
     }
 
@@ -242,7 +278,7 @@ export component AppWindow inherits Window {
 
                 // Left column (account + actions)
                 VerticalLayout {
-                    horizontal-stretch: 5;
+                    horizontal-stretch: 6;
                     spacing: 12px;
 
                     Card {
@@ -260,6 +296,7 @@ export component AppWindow inherits Window {
                             placeholder-text: "请输入学号或校园网账号";
                             enabled: root.main-controls-enabled;
                             text <=> root.username;
+                            edited => { root.username-changed(); }
                             accepted => { password-edit.focus(); }
                         }
 
@@ -295,6 +332,34 @@ export component AppWindow inherits Window {
                             enabled: root.main-controls-enabled;
                             font-family: root.font-family;
                             clicked => { root.save-credentials-clicked(); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "钉钉扫码登录";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.qr-login-requested(); }
+                            }
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "导入令牌/Cookie…";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled;
+                                font-family: root.font-family;
+                                clicked => { root.import-fallback-requested(); }
+                            }
+                            CampusButton {
+                                horizontal-stretch: 1;
+                                text: "清除临时令牌";
+                                kind: ButtonKind.secondary;
+                                enabled: root.main-controls-enabled && root.has-cached-token;
+                                font-family: root.font-family;
+                                clicked => { root.clear-token-clicked(); }
+                            }
                         }
 
                         if root.explicit-credentials: HorizontalLayout {
@@ -384,7 +449,7 @@ export component AppWindow inherits Window {
 
                 // Right column (schedule or macOS notice + log)
                 VerticalLayout {
-                    horizontal-stretch: 6;
+                    horizontal-stretch: 5;
                     spacing: 12px;
 
                     if root.scheduling-enabled: Card {
@@ -614,6 +679,224 @@ export component AppWindow inherits Window {
                                     root.delete-credentials-confirmed();
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.active-dialog == DialogKind.qr-login: Rectangle {
+            width: min(root.width - 48px, 420px);
+            height: qr-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            init => {
+                qr-cancel-btn.focus();
+            }
+
+            FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.qr-login-cancelled();
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                qr-layout := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "钉钉扫码获取临时令牌";
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 240px;
+                            height: 240px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 6px;
+                            background: #FFFFFF;
+
+                            Image {
+                                width: 220px;
+                                height: 220px;
+                                x: 10px;
+                                y: 10px;
+                                source: root.qr-image;
+                                image-rendering: pixelated;
+                                image-fit: contain;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: root.qr-status-text;
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "临时令牌约 2 小时有效，仅作应急（无浏览器依赖）；扫码仅保存授权缓存，绝不自动提交签到。";
+                        color: Theme.muted;
+                        font-family: root.font-family;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        CampusButton {
+                            text: "刷新二维码";
+                            kind: ButtonKind.secondary;
+                            enabled: root.qr-can-refresh;
+                            font-family: root.font-family;
+                            clicked => { root.qr-refresh-requested(); }
+                        }
+                        qr-cancel-btn := CampusButton {
+                            text: "取消";
+                            kind: ButtonKind.secondary;
+                            font-family: root.font-family;
+                            clicked => { root.qr-login-cancelled(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.active-dialog == DialogKind.import-fallback: Rectangle {
+            width: min(root.width - 48px, 500px);
+            height: import-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            init => {
+                secret-field.focus();
+            }
+
+            FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Escape && !root.busy) {
+                        root.close-dialog();
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                import-layout := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "导入授权令牌 / 浏览器 Cookie";
+                        color: Theme.text;
+                        font-family: root.font-family;
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        CampusRadio {
+                            text: "认证令牌 (fighter-auth-token)";
+                            selected: root.import-mode == "token";
+                            enabled: !root.busy;
+                            font-family: root.font-family;
+                            selected-clicked => {
+                                root.import-mode = "token";
+                                root.secret-input = "";
+                            }
+                        }
+                        CampusRadio {
+                            text: "浏览器 Cookie (TGC，适配 Safari)";
+                            selected: root.import-mode == "cookie";
+                            enabled: !root.busy;
+                            font-family: root.font-family;
+                            selected-clicked => {
+                                root.import-mode = "cookie";
+                                root.secret-input = "";
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: root.import-mode == "cookie"
+                            ? "在 Safari 或其他浏览器登录 of.swu.edu.cn 后，粘贴含 TGC 的 Cookie 头即时换取令牌；原始 Cookie 用完即弃，不落盘。"
+                            : "在浏览器登录 of.swu.edu.cn 后，从 DevTools 读取 localStorage.access_token 粘贴。";
+                        color: Theme.muted;
+                        font-family: root.font-family;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: secret-field.has-focus ? Theme.primary : Theme.border;
+                        border-radius: 5px;
+                        clip: true;
+
+                        secret-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            font-family: root.font-family;
+                            font-size: 13px;
+                            color: Theme.text;
+                            input-type: InputType.password;
+                            single-line: true;
+                            accessible-label: root.import-mode == "cookie" ? "浏览器 Cookie" : "认证令牌";
+                            accessible-value: "";
+                            text <=> root.secret-input;
+                            enabled: !root.busy;
+                            accepted => {
+                                if (!root.busy && root.secret-input != "") {
+                                    root.import-fallback-confirmed();
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        CampusButton {
+                            text: "取消";
+                            kind: ButtonKind.secondary;
+                            enabled: !root.busy;
+                            font-family: root.font-family;
+                            clicked => { root.close-dialog(); }
+                        }
+                        CampusButton {
+                            text: "校验并导入";
+                            kind: ButtonKind.primary;
+                            enabled: !root.busy && root.secret-input != "";
+                            font-family: root.font-family;
+                            clicked => { root.import-fallback-confirmed(); }
                         }
                     }
                 }

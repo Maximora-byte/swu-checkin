@@ -6,21 +6,21 @@
 
 - **[AI Agent 辅助部署指南](agent-deployment.md)**：给 Antigravity / Claude Code / Codex / OpenClaw 复制使用的安全部署、升级、体检与回滚提示词
 - [快速上手](quickstart.md)：下载 `v3.0.1` Rust 原生二进制（或源码运行）到首次只读验证和正式运行
-- [CLI 与状态码参考](cli-reference.md)：Rust 原生 CLI 命令、通知/Actions 子命令、环境变量、JSON 和退出码（含 `archive/python-v2.4.1` 历史参考）
-- [Windows 桌面版与构建指南](windows-desktop.md)：Slint 中文 GUI、无黑框定时模式、`AppId` 原地升级与验收边界
+- [CLI 与状态码参考](cli-reference.md)：Rust 原生 CLI 命令、`qr-login` / `import-cookie` / `import-token` 应急授权、通知/Actions 子命令、环境变量、JSON 和退出码（含 `archive/python-v2.4.1` 历史参考）
+- [Windows 桌面版与构建指南](windows-desktop.md)：Slint 中文 GUI、内置钉钉扫码/令牌/Cookie 应急登录、无黑框定时模式、`AppId` 原地升级与验收边界
 - [Windows 免安装版](windows-portable.md)：ZIP 解压运行、DPAPI 数据边界、OCR 资源与任务路径
-- [macOS 桌面预览](macos-desktop.md)：Slint 原生双架构 `.app` + 独立 CLI、可选钥匙串与未公证限制
+- [macOS 桌面预览](macos-desktop.md)：Slint 原生双架构 `.app` + 独立 CLI、内置钉钉扫码/令牌/Cookie 应急登录、可选钥匙串、仅进程内存令牌与未公证限制
 - [Android 手动客户端](android-client.md)：Rust UniFFI 原生桥接、16 KB 对齐、人工验证码、加密保存与单次提交
 - [Android 运行环境验收](android-feasibility.md)：工具链、模拟器、真机、历史与当前证据
 - [Windows 旧脚本指南（已归档）](windows.md)：`v2.4.1` 历史 Python 部署脚本说明（已在 `main` 移除并归档至 `archive/python-v2.4.1`）与向 Rust 桌面版的迁移说明
 - [Linux systemd 部署](../DEPLOYMENT.md)：`v3.0.1` Rust 原生二进制部署、专用用户、timer、Telegram/邮件通知、升级与回滚
 - [GitHub Actions](../GITHUB_ACTIONS.md)：自动拉取 `v3.0.1` Rust CLI、Secrets、多账号、邮件和延迟边界
-- [故障排查](troubleshooting.md)：状态 3/4、cache、运行锁与安全报告
+- [故障排查](troubleshooting.md)：状态 3/4、钉钉扫码 / `import-cookie` / 临时令牌应急、cache、运行锁与安全报告
 
 ## 设计、发布与安全
 
 - [安全模型](security.md)：凭据、TokenStore、提交安全与日志边界
-- [OAuth 登录发现](oauth-login-discovery.md)：可信主机、redirect 与回调校验
+- [OAuth 登录发现](oauth-login-discovery.md)：可信主机、redirect 与回调校验（含纯 HTTP 钉钉扫码与 CAS Cookie 交换链）
 - [维护与项目归属](../MAINTAINERS.md)
 - **[v3.0.1 正式发行说明](releases/v3.0.1.md)**：CAS Cookie `Expires` 补丁修复版（Android `2.0.1 / code12`）
 - [v3.0.0 正式发行说明](releases/v3.0.0.md)：Rust 全平台原生正式切换与 Android `2.0.0`

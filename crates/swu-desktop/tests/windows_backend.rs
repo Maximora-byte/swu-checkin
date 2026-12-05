@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -298,8 +298,8 @@ fn xml_all_tag_texts(xml: &str, tag: &str) -> Vec<String> {
 }
 
 #[test]
-fn error_vocabulary_matches_python_all_28_codes() {
-    assert_eq!(DesktopErrorCode::ALL.len(), 28);
+fn error_vocabulary_matches_all_34_codes() {
+    assert_eq!(DesktopErrorCode::ALL.len(), 34);
     let expected = [
         (
             DesktopErrorCode::MacosRequired,
@@ -441,8 +441,42 @@ fn error_vocabulary_matches_python_all_28_codes() {
             "task_create_failed",
             "计划任务创建失败，请检查当前用户的任务计划权限。",
         ),
+        (
+            DesktopErrorCode::SessionImportRejected,
+            "session_import_rejected",
+            "认证令牌或 Cookie 验证失败，请确认有效且属于所填学号。",
+        ),
+        (
+            DesktopErrorCode::SessionStoreFailed,
+            "session_store_failed",
+            "已验证学号，但无法安全保存认证令牌。",
+        ),
+        (
+            DesktopErrorCode::SessionClearFailed,
+            "session_clear_failed",
+            "无法清除当前保存的临时认证令牌。",
+        ),
+        (
+            DesktopErrorCode::QrLoginExpired,
+            "qr_login_expired",
+            "二维码或会话状态已过期，请刷新后重新扫码。",
+        ),
+        (
+            DesktopErrorCode::QrLoginCancelled,
+            "qr_login_cancelled",
+            "已取消钉钉扫码登录。",
+        ),
+        (
+            DesktopErrorCode::QrLoginFailed,
+            "qr_login_failed",
+            "钉钉扫码登录失败，请检查网络或改用其他方式。",
+        ),
     ];
+    assert_eq!(expected.len(), DesktopErrorCode::ALL.len());
+    let mut seen_codes = HashSet::new();
     for (variant, code, msg) in expected {
+        assert!(seen_codes.insert(code), "duplicate error code {code}");
+        assert!(DesktopErrorCode::ALL.contains(&variant));
         assert_eq!(variant.code(), code);
         assert_eq!(variant.message(), msg);
         assert_eq!(DesktopError::new(variant).to_string(), msg);
@@ -1289,4 +1323,88 @@ fn real_operations_timeout_is_positive() {
     let backend = WindowsBackend::with_root(dir.path().join("unused"));
     assert!(!backend.operations().root().exists());
     let _ = Duration::from_secs(10);
+}
+
+#[test]
+fn windows_session_fallback_delegates_without_weakening_schedule_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let scheduler = MockScheduler::new();
+    let client = FakeApiClient::pending_task();
+    let submits = Arc::clone(&client.submit_count);
+
+    let lock_path = dir.path().join("shared.lock");
+    let ops = DesktopOperations::new(dir.path().join("app"))
+        .with_lock_path(lock_path)
+        .with_probe_only(false)
+        .with_qr_authenticator(|_, on_event| {
+            on_event(swu_core::qr_login::QrLoginEvent::QrReady {
+                qr_url: "https://oapi.dingtalk.com/connect/qrcommit?code=win".into(),
+                expires_in_secs: 120,
+            });
+            Ok("win-qr-tok".to_owned())
+        })
+        .with_service_customizer(move |svc: CheckinService| {
+            let client_clone = client.clone();
+            svc.with_cookie_authenticator(|raw, _| {
+                if raw.contains("TGC=ok") {
+                    Ok("win-cookie-tok".to_owned())
+                } else {
+                    Err(swu_core::auth::AuthError::from(
+                        swu_core::auth::AuthFailureReason::CredentialRejected,
+                    ))
+                }
+            })
+            .with_client_factory(move |tok, _| {
+                if tok == "win-qr-tok" || tok == "win-cookie-tok" || tok == "win-direct-tok" {
+                    Ok(Box::new(client_clone.clone()))
+                } else {
+                    Err(ClientError::HttpStatus(401))
+                }
+            })
+            .with_sleep(|_| {})
+        });
+
+    let backend = WindowsBackend::with_root(dir.path().join("app"))
+        .with_operations(ops)
+        .with_dpapi(FakeDpapi::new())
+        .with_scheduler(scheduler)
+        .with_exe_path(r"C:\Program Files\SWUCheckin\SWUCheckin.exe")
+        .with_installed(true);
+
+    // Note: FakeApiClient returns student_id = "test".
+    backend.import_auth_token("test", "win-direct-tok").unwrap();
+    assert!(backend.has_cached_token("test"));
+    assert_eq!(
+        backend.probe("test", "").code,
+        CheckinStatus::ProbePending.code()
+    );
+    assert_eq!(
+        backend.check_in("test", "").unwrap().code,
+        CheckinStatus::Success.code()
+    );
+    assert_eq!(submits.load(Ordering::Relaxed), 1);
+
+    // Scheduled tasks still strictly require DPAPI-saved username + password.
+    assert_eq!(
+        backend.set_schedule(true, "probe").unwrap_err().code,
+        DesktopErrorCode::SavedCredentialsRequired
+    );
+
+    backend.clear_cached_token("test").unwrap();
+    assert!(!backend.has_cached_token("test"));
+
+    backend.import_cas_cookie("test", "TGC=ok").unwrap();
+    assert!(backend.has_cached_token("test"));
+    backend.clear_cached_token("test").unwrap();
+
+    let mut seen_qr = false;
+    backend
+        .run_qr_login("test", &AtomicBool::new(false), &mut |ev| {
+            if matches!(ev, swu_core::qr_login::QrLoginEvent::QrReady { .. }) {
+                seen_qr = true;
+            }
+        })
+        .unwrap();
+    assert!(seen_qr);
+    assert!(backend.has_cached_token("test"));
 }

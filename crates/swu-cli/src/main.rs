@@ -108,6 +108,10 @@ fn run() -> i32 {
         Some(Operation::Setup(_)) => commands_readonly::inspect(ReadOperation::Setup),
         Some(Operation::Doctor(_)) => commands_readonly::inspect(ReadOperation::Doctor),
         Some(Operation::ImportToken { stdin, .. }) => commands_readonly::import_token(stdin),
+        Some(Operation::QrLogin {
+            timeout, invert, ..
+        }) => commands_readonly::qr_login(timeout, invert),
+        Some(Operation::ImportCookie { stdin, .. }) => commands_readonly::import_cookie(stdin),
         Some(Operation::ClearToken(_)) => commands_readonly::clear_token(),
         Some(Operation::Admin {
             command: args::AdminOperation::SetCredentials { sync_notify },

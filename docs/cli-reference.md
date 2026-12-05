@@ -11,6 +11,8 @@
 | `swu-checkin probe` | 是 | 否 | 是 | 一次只读业务检查；可更新初始身份校验失效的 cache，不恢复业务阶段失效的 cache |
 | `swu-checkin run` | 是 | 可能 | 是 | 正式签到；运行锁、受限重试、最多一次签到提交 POST |
 | `swu-checkin status` | 否 | 否 | 否 | 读取已有非敏感状态文件 |
+| `swu-checkin qr-login` | 是 | 否 | 是 | 纯 HTTPS 直连钉钉扫码（≤120 秒），终端绘制 UTF-8 二维码；校验学号后原子写入本地 TokenStore；不写状态、不提交签到 |
+| `swu-checkin import-cookie` | 是 | 否 | 是 | 交互或标准输入读取浏览器 CAS Cookie 白名单（`TGC`/`CASTGC`/`SESSION`/`JSESSIONID`）向 `of.swu.edu.cn/cas/login` 换取令牌并校验学号后写入本地 TokenStore；Cookie 仅内存一次性使用、不落盘 |
 | `swu-checkin import-token` | 是 | 否 | 是 | 实时校验 `fighter-auth-token` 与 `SWUDK_USERNAME` 一致后原子写入本地 TokenStore；不写状态、不提交签到 |
 | `swu-checkin clear-token` | 否 | 否 | 是 | 删除 `SWUDK_USERNAME` 在本地 TokenStore 中缓存的 token；不写状态、不提交签到 |
 | `swu-checkin notify` / `swu-checkin-notify` | 可能 | 否 | 否 | 读取 `status.json` 并按每日每渠道独占标记发送 Telegram Bot API / SMTP 通知（`argv[0]` 为 `swu-checkin-notify` 时自动进入） |
@@ -26,6 +28,10 @@ swu-checkin run --help
 swu-checkin probe --help
 swu-checkin status --help
 swu-checkin status --file /absolute/path/status.json
+swu-checkin qr-login
+swu-checkin qr-login --timeout 120 --invert
+swu-checkin import-cookie
+swu-checkin import-cookie --stdin
 swu-checkin import-token
 swu-checkin import-token --stdin
 swu-checkin clear-token
@@ -39,12 +45,14 @@ Rust 源码环境可运行 `cargo run --locked -p swu-cli -- --help`。原 Pytho
 - `run --json`、`probe --json`：同一 JSON 模式的子命令写法
 - 顶层 `--probe`：旧式只读入口，例如 `swu-checkin --probe --json`
 - `status --file PATH`：指定状态文件；优先于 `SWUDK_STATUS_FILE`，最后回退 `/var/lib/swu-checkin/status.json`
+- `qr-login [--timeout <秒，1–120，默认120>] [--invert]`：纯 HTTPS 协议直连 `of.swu.edu.cn` 钉钉 OAuth 入口与 `login.dingtalk.com` 二维码长轮询，**不依赖任何浏览器或图形界面**（支持无头 Linux 服务器 / SSH 终端以及仅有 Safari 的 macOS 终端）。终端使用 UTF-8 半块字符绘制二维码（如方块对齐异常可切换等宽字体或传 `--invert` 反转对比度）。受 `of.swu.edu.cn` 端 `state` 生命周期限制，单次二维码有效上限 **120 秒**（刷新/重扫必须重新运行命令拉取新会话）。确认登录后严格经 `resolve-cas-return` → `exchange-token` → `GET /gateway/fighter-middle/api/auth/user` 验证 `student_id == SWUDK_USERNAME`，校验通过才原子写入平台 `TokenStore`（Linux/macOS 为 `0600` 文件缓存，Windows 为当前用户 DPAPI 保护）
+- `import-cookie [--stdin]`：适配 **Safari** 或使用短信/邮箱验证码登录浏览器的用户，也作钉钉扫码临时异常时的保底入口。刻意不提供 `--cookie` 命令行参数；仅通过无回显交互提示或 `--stdin` 标准输入读取，限定长度 `≤ 4096` 字节，**绝不自动读取系统 Safari/Chrome/Edge 浏览器 Cookie 数据库**。仅提取白名单 CAS 会话 Cookie（`TGC` / `CASTGC` / `SESSION` / `JSESSIONID`），仅向 `https://of.swu.edu.cn/cas/login` 发送请求换取全新 `fighter-auth-token` 并核验学号一致性；**原始 Cookie 仅在内存一次性使用并立即丢弃，绝不落盘或打印**
 - `import-token --stdin`：从标准输入读取预置 `fighter-auth-token`（未指定时通过无回显 `getpass` 提示读取）；刻意不提供 `--token` 命令行参数，避免令牌进入进程列表或 shell 历史
 - `-h` / `--help`：显示顶层或对应子命令的帮助
 
-`setup`、`doctor`、`status`、`import-token`、`clear-token` 不支持 `--json` 或旧式 `--probe`。`run` 与顶层 `--probe` 冲突。无子命令时 `SWUDK_PROBE_ONLY=1` 会选择 probe；显式 `run` 遇到该开关会拒绝执行并退出 `2`，不会悄悄改成 probe。
+`setup`、`doctor`、`status`、`qr-login`、`import-cookie`、`import-token`、`clear-token` 均属非正式辅助命令：不支持 `--json` 或旧式 `--probe`，不获取正式 `RuntimeLock`，不写 `status.json`，绝不提交签到，绝不打印敏感令牌或 Cookie。`run` 与顶层 `--probe` 冲突。无子命令时 `SWUDK_PROBE_ONLY=1` 会选择 probe；显式 `run` 遇到该开关会拒绝执行并退出 `2`，不会悄悄改成 probe。
 
-`setup` 总是重新交互输入账号密码，不采用已设置的账号、密码或 `SWUDK_AUTH_TOKEN` 环境变量。`doctor`、`probe`、`run` 均支持可选 `SWUDK_AUTH_TOKEN`，但仍强制要求 `SWUDK_USERNAME`；未提供 `SWUDK_AUTH_TOKEN` 时缺失哪项凭据就询问哪项，密码使用无回显输入。已设置 `SWUDK_AUTH_TOKEN` 且未设置 `SWUDK_PASSWORD`（纯令牌模式）时，令牌失效直接 fail-closed 失败，不会弹出 `getpass` 询问密码。`import-token` 和 `clear-token` 同样依赖 `SWUDK_USERNAME`（交互模式下未设置时会提示输入；`import-token --stdin` 要求先设置 `SWUDK_USERNAME` 环境变量，避免管道输入被误读为账号）。无人值守调用必须事先提供凭据，`--json` 不是非交互开关。
+`setup` 总是重新交互输入账号密码，不采用已设置的账号、密码或 `SWUDK_AUTH_TOKEN` 环境变量。`doctor`、`probe`、`run` 均支持可选 `SWUDK_AUTH_TOKEN`，但仍强制要求 `SWUDK_USERNAME`；未提供 `SWUDK_AUTH_TOKEN` 时缺失哪项凭据就询问哪项，密码使用无回显输入。已设置 `SWUDK_AUTH_TOKEN` 且未设置 `SWUDK_PASSWORD`（纯令牌模式）时，令牌失效直接 fail-closed 失败，不会弹出 `getpass` 询问密码。`qr-login`、`import-cookie`、`import-token` 和 `clear-token` 同样依赖 `SWUDK_USERNAME`（交互模式下未设置时会提示输入；`import-cookie --stdin` 与 `import-token --stdin` 均要求事先设置 `SWUDK_USERNAME` 环境变量，避免管道输入被误读为账号）。无人值守调用必须事先提供凭据，`--json` 不是非交互开关。
 
 ## JSON 模式
 
@@ -98,11 +106,13 @@ GitHub Actions 当前实现还同时要求执行 step 的 `outcome=success`、CL
 
 正式业务结果只把 1、2、5 视为正常终态；probe 把 0、2、5、6 视为正常只读结果。账号凭据拒绝和验证码最终失败映射为 3；认证网络、登录页面/认证流程变化、ticket/token 校验、非法格式预置令牌、令牌账号不匹配，以及纯令牌模式下令牌过期（HTTP 401/403）映射为 4，不能把所有认证问题都解释为密码错误。
 
-`setup` 成功验证退出 `0`，验证失败退出 `1`；`doctor` 的 7 项检查全部通过才退出 `0`。`import-token` 在线核对学号并原子写入 `TokenStore` 成功后退出 `0`，格式非法、学号不匹配或校验/存储失败退出 `1`；`clear-token` 删除对应账号缓存后退出 `0`，存储错误退出 `1`。`status` 即使没有文件或读到的业务结果未成功也退出 `0`；文件损坏或不可读退出 `1`。`status` 的进程退出码只反映本地读取，不表示实时签到结果。
+`setup` 成功验证退出 `0`，验证失败退出 `1`；`doctor` 的 7 项检查全部通过才退出 `0`。`qr-login` 完成扫码、换取令牌并核验学号写入 `TokenStore` 成功后退出 `0`，参数错误（如 `--timeout` 超出 `1–120` 或误传 `--json`/`--probe`）退出 `2`，超时、取消、网络/回调异常或写入失败退出 `1`。`import-cookie` 提取白名单 CAS Cookie 换取令牌、核对学号并原子写入 `TokenStore` 成功后退出 `0`，格式/长度不合规（如超过 4096 字节或缺少白名单字段）、会话失效、学号不匹配或校验/存储失败退出 `1`。`import-token` 在线核对学号并原子写入 `TokenStore` 成功后退出 `0`，格式非法、学号不匹配或校验/存储失败退出 `1`；`clear-token` 删除对应账号缓存后退出 `0`，存储错误退出 `1`。`status` 即使没有文件或读到的业务结果未成功也退出 `0`；文件损坏或不可读退出 `1`。`status` 的进程退出码只反映本地读取，不表示实时签到结果。
 
 ## 执行、重试和诊断
 
 认证来源优先级依次为：`SWUDK_AUTH_TOKEN` → 本地 `TokenStore`（`auth-token-cache`；`doctor` 不读写 `TokenStore`）→ 账号密码 OAuth 登录（`SWUDK_PASSWORD`）。无论采用哪种认证来源，`SWUDK_USERNAME` 始终必填；客户端会请求 `GET /gateway/fighter-middle/api/auth/user` 强制校验 `student_id == SWUDK_USERNAME`，账号不匹配立即 fail-closed，绝不静默回退。
+
+通过 `qr-login`、`import-cookie` 或 `import-token` 写入 `TokenStore` 的有效令牌，在未传入 `SWUDK_AUTH_TOKEN` 时由 `probe` 与 `run` 自动复用（此时可暂不提供 `SWUDK_PASSWORD`）；一旦缓存令牌失效（HTTP 401/403），`probe` 与 `run` 会自动清除过期缓存，未配置密码时按 fail-closed 停止。需注意 `of.swu.edu.cn` 签发的 `fighter-auth-token` 服务端 TTL 较短（实测约 **2 小时**），只适合学校统一认证故障期的应急手动/临时运行，不是长期无人值守方案；日常自动定时仍应使用账号密码。
 
 通过环境变量传入的 `SWUDK_AUTH_TOKEN` **不会**写入本地 `TokenStore`。格式非法（空值、空白字符、控制字符、非 ASCII 或超过 512 字符）会在发出任何 HTTP 请求前 fail-closed 拒绝。若 `SWUDK_AUTH_TOKEN` 已过期（HTTP 401/403）：同时配置 `SWUDK_PASSWORD` 时会输出 `"预置认证令牌已失效，回退至账号密码认证"` 并自动回退至本地缓存/账号密码认证；未配置 `SWUDK_PASSWORD`（纯令牌模式）时直接返回 `4`（`data_error`，不重试），不触发 `getpass`。
 
@@ -120,7 +130,7 @@ GitHub Actions 当前实现还同时要求执行 step 的 `outcome=success`、CL
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `SWUDK_USERNAME` | 交互输入 | 校园网账号/学号（使用 `SWUDK_AUTH_TOKEN`、`import-token` 或 `clear-token` 时仍必填）；不适用于强制交互的 `setup` |
+| `SWUDK_USERNAME` | 交互输入 | 校园网账号/学号（使用 `SWUDK_AUTH_TOKEN`、`qr-login`、`import-cookie`、`import-token` 或 `clear-token` 时仍必填）；不适用于强制交互的 `setup` |
 | `SWUDK_PASSWORD` | 无回显交互输入 | 校园网密码；不适用于强制交互的 `setup`；配置 `SWUDK_AUTH_TOKEN` 时可省略（建议同时保留以便令牌失效后自动回退） |
 | `SWUDK_AUTH_TOKEN` | 未设置 | 可选预置 `fighter-auth-token`，支持 `run`、`probe`、`doctor` 及默认入口（不适用于 `setup`）；优先于本地缓存与密码登录，仍校验 `student_id == SWUDK_USERNAME`，且不写入 `TokenStore` |
 | `SWUDK_MAX_ATTEMPTS` | `3` | 正式 CLI 最大外层业务尝试次数；非法或非正整数回退默认值 |
@@ -147,7 +157,7 @@ Windows 桌面后端显式使用 `%LOCALAPPDATA%\SWUCheckin` 下的 DPAPI cache 
 - 其他 POSIX：系统临时目录下 `swu-checkin-<uid>.lock`
 - systemd：unit 显式设置 `/var/lib/swu-checkin/checkin.lock`
 
-正式 CLI 和桌面后端共同使用 `formal_execution` 的锁边界。CLI 在读取凭据前获取锁，保持到业务执行和状态记录结束；桌面锁保护正式业务执行与状态记录。不同锁路径或不同机器不互斥。`setup`、`doctor`、`status`、`probe`、`import-token`、`clear-token` 不获取该正式锁，也不写 `status.json` 或提交签到；不能把锁文件存在当成正在运行。
+正式 CLI 和桌面后端共同使用 `formal_execution` 的锁边界。CLI 在读取凭据前获取锁，保持到业务执行和状态记录结束；桌面锁保护正式业务执行与状态记录。不同锁路径或不同机器不互斥。`setup`、`doctor`、`status`、`probe`、`qr-login`、`import-cookie`、`import-token`、`clear-token` 均不获取该正式锁（`RuntimeLock`），也不写 `status.json`、不提交签到或打印敏感令牌/Cookie；不能把锁文件存在当成正在运行。
 
 普通 CLI 只在设置 `SWUDK_STATUS_FILE` 后记录正式结果。状态文件与 schema v1 CLI 结果不是同一种 JSON：它保存上海日期、最近最多 10 条正式调用的时间/状态/固定消息，以及这些记录中是否出现成功终态；不逐条记录内部业务重试，也不存账号或 token。写状态失败不会改变已得到的远端结果，CLI 会输出安全警告。读取状态不访问学校，也不判断所存日期是不是今天。
 

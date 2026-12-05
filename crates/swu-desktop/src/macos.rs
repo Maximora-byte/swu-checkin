@@ -3,11 +3,13 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use swu_core::client::HttpSwuClient;
 use swu_core::login::ReqwestAuthSession;
 use swu_core::models::CheckinResult;
+use swu_core::qr_login::QrLoginEvent;
 use swu_core::service::MemoryTokenStore;
 use swu_core::time_utils::{now_shanghai, today_shanghai};
 use swu_platform::keychain::{KeychainError, KeychainErrorCode, MacOSKeychain};
@@ -179,6 +181,31 @@ impl MacOSBackend {
 
     pub fn status_text(&self) -> String {
         self.operations.status_text()
+    }
+
+    pub fn has_cached_token(&self, username: &str) -> bool {
+        self.operations.has_cached_token(username)
+    }
+
+    pub fn clear_cached_token(&self, username: &str) -> Result<(), DesktopError> {
+        self.operations.clear_cached_token(username)
+    }
+
+    pub fn import_auth_token(&self, username: &str, token: &str) -> Result<(), DesktopError> {
+        self.operations.import_auth_token(username, token)
+    }
+
+    pub fn import_cas_cookie(&self, username: &str, raw_cookie: &str) -> Result<(), DesktopError> {
+        self.operations.import_cas_cookie(username, raw_cookie)
+    }
+
+    pub fn run_qr_login(
+        &self,
+        username: &str,
+        cancel: &AtomicBool,
+        on_event: &mut dyn FnMut(QrLoginEvent),
+    ) -> Result<(), DesktopError> {
+        self.operations.run_qr_login(username, cancel, on_event)
     }
 
     pub fn run_scheduled(&self) -> i32 {
