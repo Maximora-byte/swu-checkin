@@ -335,6 +335,371 @@ fn authenticate_token_completes_full_flow_with_identity_selection_and_412_404() 
 }
 
 #[test]
+fn authenticate_token_completes_direct_302_callback_to_office_404_landing() {
+    let cases = fixtures();
+    let mut queue: VecDeque<AuthHttpResponse> = discovery_responses(&cases).into();
+    // Captcha download
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/validate.code".into(),
+        status: 200,
+        location: None,
+        body: b"PNG-BYTES".to_vec(),
+    });
+    // Live 2026-12-10+ 7-hop redirect chain after IDM login POST:
+    // HOP 0 (POST /am/UI/Login) -> 302 http://idm.swu.edu.cn/am/oauth2/authorize
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+        status: 302,
+        location: Some("http://idm.swu.edu.cn/am/oauth2/authorize?service=initService".into()),
+        body: Vec::new(),
+    });
+    // HOP 1 (GET https://idm.swu.edu.cn/am/oauth2/authorize) -> 302 uaaap /cas/login
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/oauth2/authorize?service=initService".into(),
+        status: 302,
+        location: Some(
+            "https://uaaap.swu.edu.cn/cas/login?federalEnable=true&code=IDM-CODE".into(),
+        ),
+        body: Vec::new(),
+    });
+    // HOP 2 (GET uaaap /cas/login) -> 302 uaaap /cas/oauth2.0/callbackAuthorize
+    queue.push_back(AuthHttpResponse {
+        url: "https://uaaap.swu.edu.cn/cas/login?federalEnable=true&code=IDM-CODE".into(),
+        status: 302,
+        location: Some(
+            "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=ST-cas-hop".into(),
+        ),
+        body: Vec::new(),
+    });
+    // HOP 3 (GET callbackAuthorize) -> 302 directly to of.swu.edu.cn:443 CAS OAuth callback
+    queue.push_back(AuthHttpResponse {
+        url: "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=ST-cas-hop".into(),
+        status: 302,
+        location: Some(
+            "https://of.swu.edu.cn:443/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-live&state=0123456789abcdef0123456789abcdef"
+                .into(),
+        ),
+        body: Vec::new(),
+    });
+    // HOP 4 (GET /cas/oauth/callback/SWU_CAS2_FEDERAL) -> 302 of.swu.edu.cn/cas/login
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn:443/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-live&state=0123456789abcdef0123456789abcdef".into(),
+        status: 302,
+        location: Some("https://of.swu.edu.cn/cas/login?service=https%3A%2F%2Fof.swu.edu.cn%2F&token=T1".into()),
+        body: Vec::new(),
+    });
+    // HOP 5 (GET of.swu.edu.cn/cas/login) -> 302 resolve-cas-return
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/cas/login?service=https%3A%2F%2Fof.swu.edu.cn%2F&token=T1".into(),
+        status: 302,
+        location: Some(
+            "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/resolve-cas-return?next=https://of.swu.edu.cn/&ticket=ST-direct-404"
+                .into(),
+        ),
+        body: Vec::new(),
+    });
+    // HOP 6 (GET resolve-cas-return) -> 302 /<ticket-landing>
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/resolve-cas-return?next=https://of.swu.edu.cn/&ticket=ST-direct-404".into(),
+        status: 302,
+        location: Some("https://of.swu.edu.cn/&ticket=ST-direct-404".into()),
+        body: Vec::new(),
+    });
+    // HOP 7 (GET /&ticket=ST-direct-404) -> 404 landing page
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/&ticket=ST-direct-404".into(),
+        status: 404,
+        location: None,
+        body: Vec::new(),
+    });
+    // Token exchange directly using ST-direct-404
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token"
+            .into(),
+        status: 200,
+        location: None,
+        body: br#"{"code":200,"data":"direct-bearer-token"}"#.to_vec(),
+    });
+
+    let mut session = ScriptedAuthSession::new(move |_req| Ok(queue.pop_front().unwrap()));
+    let captcha = MockCaptcha::new(vec![Ok(Some("Ab12".into()))]);
+
+    let token = authenticate_token_with_session(
+        &mut session,
+        "20260000000",
+        "super-secret-pass",
+        &captcha,
+        3,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(token, "direct-bearer-token");
+
+    let reqs = session.requests();
+    let callback_hits: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.url.contains("/cas/oauth/callback/SWU_CAS2_FEDERAL"))
+        .collect();
+    assert_eq!(callback_hits.len(), 1);
+    assert!(!callback_hits[0].url.contains("hxbeat"));
+    assert!(reqs.iter().any(|r| {
+        r.url
+            == "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token?token=ST-direct-404&remember=true"
+    }));
+}
+
+#[test]
+fn authenticate_token_completes_direct_302_callback_after_identity_selection() {
+    let cases = fixtures();
+    let mut queue: VecDeque<AuthHttpResponse> = discovery_responses(&cases).into();
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/validate.code".into(),
+        status: 200,
+        location: None,
+        body: b"PNG-BYTES".to_vec(),
+    });
+    let identity_html = r#"
+        <input name="identityDefault">
+        <script>var defaultCodes = "u:本科生;p:研究生";</script>
+        <form name="Login" method="post" action="/am/UI/Login">
+            <input type="hidden" name="SunQueryParamsString" value="id-sun">
+        </form>
+    "#;
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+        status: 200,
+        location: None,
+        body: identity_html.as_bytes().to_vec(),
+    });
+    // Identity POST -> 302 through callbackAuthorize directly to of.swu.edu.cn 404 ticket landing
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+        status: 302,
+        location: Some(
+            "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=ST-id-hop".into(),
+        ),
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize?ticket=ST-id-hop".into(),
+        status: 302,
+        location: Some(
+            "https://of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-id&state=0123456789abcdef0123456789abcdef"
+                .into(),
+        ),
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-id&state=0123456789abcdef0123456789abcdef".into(),
+        status: 302,
+        location: Some("https://of.swu.edu.cn/&ticket=ST-id-direct-404".into()),
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/&ticket=ST-id-direct-404".into(),
+        status: 404,
+        location: None,
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token"
+            .into(),
+        status: 200,
+        location: None,
+        body: br#"{"data":"identity-direct-token"}"#.to_vec(),
+    });
+
+    let mut session = ScriptedAuthSession::new(move |_req| Ok(queue.pop_front().unwrap()));
+    let captcha = MockCaptcha::new(vec![Ok(Some("Ab12".into()))]);
+
+    let token = authenticate_token_with_session(
+        &mut session,
+        "20260000000",
+        "super-secret-pass",
+        &captcha,
+        3,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(token, "identity-direct-token");
+
+    let reqs = session.requests();
+    let posts: Vec<_> = reqs.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[1].form.as_ref().unwrap()["IDToken1"], "p");
+    assert!(reqs.iter().any(|r| {
+        r.url
+            == "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token?token=ST-id-direct-404&remember=true"
+    }));
+}
+
+#[test]
+fn authenticate_token_completes_direct_302_callback_to_fragment_ticket_200() {
+    let cases = fixtures();
+    let mut queue: VecDeque<AuthHttpResponse> = discovery_responses(&cases).into();
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/validate.code".into(),
+        status: 200,
+        location: None,
+        body: b"PNG-BYTES".to_vec(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+        status: 302,
+        location: Some(
+            "https://of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-frag&state=0123456789abcdef0123456789abcdef"
+                .into(),
+        ),
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-frag&state=0123456789abcdef0123456789abcdef".into(),
+        status: 302,
+        location: Some(
+            "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/resolve-cas-return?next=https://of.swu.edu.cn/#/casLogin?from=/appCenter&ticket=ST-frag-200"
+                .into(),
+        ),
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/resolve-cas-return?next=https://of.swu.edu.cn/".into(),
+        status: 200,
+        location: None,
+        body: Vec::new(),
+    });
+    queue.push_back(AuthHttpResponse {
+        url: "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token"
+            .into(),
+        status: 200,
+        location: None,
+        body: br#"{"data":"frag-direct-token"}"#.to_vec(),
+    });
+
+    let mut session = ScriptedAuthSession::new(move |_req| Ok(queue.pop_front().unwrap()));
+    let captcha = MockCaptcha::new(vec![Ok(Some("Ab12".into()))]);
+
+    let token = authenticate_token_with_session(
+        &mut session,
+        "20260000000",
+        "super-secret-pass",
+        &captcha,
+        3,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(token, "frag-direct-token");
+
+    let reqs = session.requests();
+    let callback_hits: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.url.contains("/cas/oauth/callback/SWU_CAS2_FEDERAL"))
+        .collect();
+    assert_eq!(callback_hits.len(), 1);
+    assert!(reqs.iter().any(|r| {
+        r.url
+            == "https://of.swu.edu.cn/gateway/fighter-middle/api/integrate/uaap/cas/exchange-token?token=ST-frag-200&remember=true"
+    }));
+}
+
+#[test]
+fn authenticate_token_rejects_mismatched_state_or_unverified_office_404_shortcut() {
+    let cases = fixtures();
+
+    // 1. Mismatched OAuth state on /cas/oauth/callback/SWU_CAS2_FEDERAL must abort before fetching callback.
+    {
+        let mut queue: VecDeque<AuthHttpResponse> = discovery_responses(&cases).into();
+        queue.push_back(AuthHttpResponse {
+            url: "https://idm.swu.edu.cn/am/validate.code".into(),
+            status: 200,
+            location: None,
+            body: b"PNG".to_vec(),
+        });
+        queue.push_back(AuthHttpResponse {
+            url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+            status: 302,
+            location: Some(
+                "https://of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL?code=OC-bad&state=WRONGSTATE1234567890"
+                    .into(),
+            ),
+            body: Vec::new(),
+        });
+        let mut session = ScriptedAuthSession::new(move |_| Ok(queue.pop_front().unwrap()));
+        let captcha = MockCaptcha::new(vec![Ok(Some("Ab12".into()))]);
+        let err =
+            authenticate_token_with_session(&mut session, "user", "pass", &captcha, 3, |_| {})
+                .unwrap_err();
+        assert_eq!(err.reason, AuthFailureReason::OAuthFlowChanged);
+        assert!(
+            !session
+                .requests()
+                .iter()
+                .any(|r| r.url.contains("/cas/oauth/callback/SWU_CAS2_FEDERAL"))
+        );
+    }
+
+    // 2. Missing code parameter on /cas/oauth/callback/SWU_CAS2_FEDERAL must abort before fetching callback.
+    {
+        let mut queue: VecDeque<AuthHttpResponse> = discovery_responses(&cases).into();
+        queue.push_back(AuthHttpResponse {
+            url: "https://idm.swu.edu.cn/am/validate.code".into(),
+            status: 200,
+            location: None,
+            body: b"PNG".to_vec(),
+        });
+        queue.push_back(AuthHttpResponse {
+            url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+            status: 302,
+            location: Some(
+                "https://of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL?state=0123456789abcdef0123456789abcdef"
+                    .into(),
+            ),
+            body: Vec::new(),
+        });
+        let mut session = ScriptedAuthSession::new(move |_| Ok(queue.pop_front().unwrap()));
+        let captcha = MockCaptcha::new(vec![Ok(Some("Ab12".into()))]);
+        let err =
+            authenticate_token_with_session(&mut session, "user", "pass", &captcha, 3, |_| {})
+                .unwrap_err();
+        assert_eq!(err.reason, AuthFailureReason::OAuthFlowChanged);
+        assert!(
+            !session
+                .requests()
+                .iter()
+                .any(|r| r.url.contains("/cas/oauth/callback/SWU_CAS2_FEDERAL"))
+        );
+    }
+
+    // 3. Direct 404 landing on of.swu.edu.cn without traversing verified CAS OAuth callback must fail closed.
+    {
+        let mut queue: VecDeque<AuthHttpResponse> = discovery_responses(&cases).into();
+        queue.push_back(AuthHttpResponse {
+            url: "https://idm.swu.edu.cn/am/validate.code".into(),
+            status: 200,
+            location: None,
+            body: b"PNG".to_vec(),
+        });
+        queue.push_back(AuthHttpResponse {
+            url: "https://idm.swu.edu.cn/am/UI/Login".into(),
+            status: 302,
+            location: Some("https://of.swu.edu.cn/&ticket=ST-unverified".into()),
+            body: Vec::new(),
+        });
+        queue.push_back(AuthHttpResponse {
+            url: "https://of.swu.edu.cn/&ticket=ST-unverified".into(),
+            status: 404,
+            location: None,
+            body: Vec::new(),
+        });
+        let mut session = ScriptedAuthSession::new(move |_| Ok(queue.pop_front().unwrap()));
+        let captcha = MockCaptcha::new(vec![Ok(Some("Ab12".into()))]);
+        let err =
+            authenticate_token_with_session(&mut session, "user", "pass", &captcha, 3, |_| {})
+                .unwrap_err();
+        assert_eq!(err.reason, AuthFailureReason::NetworkError);
+    }
+}
+
+#[test]
 fn authenticate_token_retries_captcha_reject_and_fails_fast_on_creds_cancel_or_oversize() {
     let cases = fixtures();
 

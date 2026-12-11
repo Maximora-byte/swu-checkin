@@ -396,8 +396,8 @@ fn service_return_fragment_ticket(raw: &str) -> Option<String> {
     Some(q["ticket"].clone())
 }
 
-/// Extract one unambiguous ticket from a validated callback/landing URL.
-pub fn extract_ticket_from_url(raw: &str) -> Option<String> {
+/// Extract one unambiguous ticket from a validated `of.swu.edu.cn` callback/landing URL.
+pub fn extract_office_ticket_from_url(raw: &str) -> Option<String> {
     if let Some(ticket) = service_return_fragment_ticket(raw) {
         return Some(ticket);
     }
@@ -408,10 +408,6 @@ pub fn extract_ticket_from_url(raw: &str) -> Option<String> {
         return (!decoded.is_empty()).then_some(decoded);
     }
     match (url.host_str(), url.path(), url.fragment()) {
-        (Some(CAS), TICKET_CALLBACK, None) => {
-            let q = exact_query(url.query(), &["ticket"]).ok()?;
-            (!q["ticket"].is_empty()).then(|| q["ticket"].clone())
-        }
         (Some(OFFICE), SERVICE_RETURN, None) => {
             let q = exact_query(url.query(), &["next", "ticket"]).ok()?;
             check_next(&q["next"]).ok()?;
@@ -419,6 +415,23 @@ pub fn extract_ticket_from_url(raw: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Extract one unambiguous intermediate ticket from `uaaap.swu.edu.cn/cas/oauth2.0/callbackAuthorize`.
+pub fn extract_cas_authorize_ticket_from_url(raw: &str) -> Option<String> {
+    let url = trusted(raw, false).ok()?;
+    match (url.host_str(), url.path(), url.fragment()) {
+        (Some(CAS), TICKET_CALLBACK, None) => {
+            let q = exact_query(url.query(), &["ticket"]).ok()?;
+            (!q["ticket"].is_empty()).then(|| q["ticket"].clone())
+        }
+        _ => None,
+    }
+}
+
+/// Extract one unambiguous ticket from a validated callback/landing URL.
+pub fn extract_ticket_from_url(raw: &str) -> Option<String> {
+    extract_office_ticket_from_url(raw).or_else(|| extract_cas_authorize_ticket_from_url(raw))
 }
 
 /// Report whether a ticket occurs in a recognized URL shape without exposing its value.
@@ -856,6 +869,38 @@ pub fn validate_office_cookie_redirect_hop(raw: &str) -> Result<(), OAuthDiscove
             OAuthDiscoveryDetail::UnexpectedUrl,
         ))
     }
+}
+
+/// Validate `of.swu.edu.cn/cas/oauth/callback/SWU_CAS2_FEDERAL` hops against the discovered OAuth `state`.
+///
+/// Returns `Ok(true)` when `raw` is a verified federated CAS OAuth callback hop with matching `state`
+/// and a non-empty safe `code`; returns `Ok(false)` for other trusted hops; fails closed on tampering.
+pub fn validate_cas_oauth_callback_hop(
+    raw: &str,
+    expected_state: &str,
+) -> Result<bool, OAuthDiscoveryError> {
+    let parsed = validate_trusted_swu_url(raw, None, None)?;
+    if parsed.host_str() != Some(OFFICE) || parsed.path() != CAS_CALLBACK {
+        return Ok(false);
+    }
+    if !is_safe_oauth_param(expected_state, 512) {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    let q = parse_unique_query(parsed.query())
+        .map_err(|_| OAuthDiscoveryError::flow(OAuthDiscoveryDetail::UnexpectedResponse))?;
+    if q.get("state").map(String::as_str) != Some(expected_state) {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::InvalidOAuthState,
+        ));
+    }
+    if !q.get("code").is_some_and(|c| is_safe_oauth_param(c, 1024)) {
+        return Err(OAuthDiscoveryError::flow(
+            OAuthDiscoveryDetail::UnexpectedResponse,
+        ));
+    }
+    Ok(true)
 }
 
 /// Resolve and validate one hop inside an authentication redirect chain.
