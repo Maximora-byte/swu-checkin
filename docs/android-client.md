@@ -1,14 +1,14 @@
-# Android 手动客户端（`2.0.2`）
+# Android 手动客户端（`2.0.3`）
 
 Android 客户端已从 **Chaquopy/CPython 全面迁移至 Rust UniFFI 原生桥接（`crates/swu-android-ffi`）**，接入共享的 Rust `swu-core` 认证与签到核心。打开应用不会联网，也不会自动读取账号或签到。需要网络时由你主动点击查询、诊断或确认提交。
 
 ## 安装与使用
 
-最低 Android 7.0 / API 24，仅支持 `arm64-v8a` 和 `x86_64` 的 64 位设备（双 ABI `libswu_android_ffi.so` 均按 16 KB ELF 页对齐构建）。开发者为 **MatchAll**，当前版本 **`2.0.2 / versionCode=13`**，正式 APK 为 `SWUCheckin-2.0.2-android.apk`，见 **[v3.1.0](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.0)**。正式包名 `io.github.maximorabyte.swucheckin`、持久证书与 `SecureAccountStore` 均保持连续，**可由旧版 `1.1.4` / `2.0.0` / `2.0.1` 同持久证书直接覆盖升级并保留既有加密保存账号**。
+最低 Android 7.0 / API 24，仅支持 `arm64-v8a` 和 `x86_64` 的 64 位设备（双 ABI `libswu_android_ffi.so` 均按 16 KB ELF 页对齐构建）。开发者为 **MatchAll**，当前版本 **`2.0.3 / versionCode=14`**，正式 APK 为 `SWUCheckin-2.0.3-android.apk`，见 **[v3.1.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.1)**。正式包名 `io.github.maximorabyte.swucheckin`、持久证书与 `SecureAccountStore` 均保持连续，**可由旧版 `1.1.4` / `2.0.0` / `2.0.1` / `2.0.2` 同持久证书直接覆盖升级并保留既有加密保存账号**。
 
-云端 [Android 工作流](https://github.com/Maximora-byte/swu-checkin/actions/workflows/android-feasibility.yml)继续提供保留 14 天的 debug 验证 artifact。`app-debug.apk` 使用 `.feasibility` 包名与临时 debug 证书，版本带 `-debug`；测试 APK 只供开发验收，日常使用不用安装。正式持久化签名发行包 `SWUCheckin-2.0.2-android.apk` 在受保护本机环境以 Rust release 剖面（禁用 `synthetic-test`）构筑并附带来源与验证报告，不由 CI debug artifact 自动冒充。
+云端 [Android 工作流](https://github.com/Maximora-byte/swu-checkin/actions/workflows/android-feasibility.yml)继续提供保留 14 天的 debug 验证 artifact。`app-debug.apk` 使用 `.feasibility` 包名与临时 debug 证书，版本带 `-debug`；测试 APK 只供开发验收，日常使用不用安装。正式持久化签名发行包 `SWUCheckin-2.0.3-android.apk` 在受保护本机环境以 Rust release 剖面（禁用 `synthetic-test`）构筑并附带来源与验证报告，不由 CI debug artifact 自动冒充。
 
-APK 内保留项目许可、Rust crate 版权原文（无 Chaquopy/Python/OCR/ONNX）、NDK/LLVM 与 Maven 依赖及逐文件许可清单；当前发行与校验见 [v3.1.0](releases/v3.1.0.md)，历史说明和验收文件保留原始来源。仓库不提交 APK、私钥或密码。
+APK 内保留项目许可、Rust crate 版权原文（无 Chaquopy/Python/OCR/ONNX）、NDK/LLVM 与 Maven 依赖及逐文件许可清单；当前发行与校验见 [v3.1.1](releases/v3.1.1.md)，历史说明和验收文件保留原始来源。仓库不提交 APK、私钥或密码。
 
 1. 安装后打开 **SWU 查寝**，输入校园账号和密码。
 2. 点击 **查询今日状态**。出现验证码时，输入图片中的英文字母和数字；当前验证码与同一登录会话绑定，两分钟未填写会取消。

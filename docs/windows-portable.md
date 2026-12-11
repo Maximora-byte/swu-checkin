@@ -1,4 +1,4 @@
-# Windows 免安装版（`v3.1.0` Rust 原生版）
+# Windows 免安装版（`v3.1.1` Rust 原生版）
 
 免安装版是 Rust + Slint 原生桌面应用的独立 **Portable ZIP**：全部解压后，双击 `SWUCheckin/SWUCheckin.exe` 即可打开中文窗口，内置 `onnxruntime.dll`、经过 SHA-256 核验的 OCR 模型与 `swu-checkin.exe`，不需要安装程序、Python、uv 或管理员权限（包体 `≤ 35 MiB`）。它与安装版使用相同的二进制与业务核心，未增加新的签到入口。不要只复制 EXE，也不要从压缩包预览中运行。
 
@@ -6,13 +6,13 @@
 
 ## 下载、校验与启动
 
-1. 从本仓库 [Releases](https://github.com/Maximora-byte/swu-checkin/releases/latest) 选择实际列出的资产，并核对来源。当前最新正式版为 **[v3.1.0](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.0)**，选择 `SWUCheckin-3.1.0-win-x64-Portable.zip`
+1. 从本仓库 [Releases](https://github.com/Maximora-byte/swu-checkin/releases/latest) 选择实际列出的资产，并核对来源。当前最新正式版为 **[v3.1.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.1)**，选择 `SWUCheckin-3.1.1-win-x64-Portable.zip`
 2. 文件名为 `SWUCheckin-<版本>-win-x64-Portable.zip`。Actions 预检下载可能多包一层 artifact ZIP：先解压外层，再完整解压这个 `Portable.zip`
-3. 用 PowerShell `Get-FileHash -Algorithm SHA256 '下载目录\SWUCheckin-<版本>-win-x64-Portable.zip'` 对照 Release 页 `SHA256SUMS.txt`；仓库内也可运行 `.\scripts\windows\verify-rust-upgrade.ps1 -PortableZip <路径> -ExpectedVersion 3.1.0` 在隔离沙箱自动化校验
+3. 用 PowerShell `Get-FileHash -Algorithm SHA256 '下载目录\SWUCheckin-<版本>-win-x64-Portable.zip'` 对照 Release 页 `SHA256SUMS.txt`；仓库内也可运行 `.\scripts\windows\verify-rust-upgrade.ps1 -PortableZip <路径> -ExpectedVersion 3.1.1` 在隔离沙箱自动化校验
 4. 右键 ZIP 选择“全部解压缩”，放到当前用户可访问的本地目录，例如 `文档\SWU Checkin\`。目录可以有空格和中文
 5. 双击解压目录中的 `SWUCheckin.exe`。默认仅恢复本地状态，不联网、登录、提交签到或新建计划任务。先阅读包内 `README-PORTABLE.txt`
 
-当前发行文件为 `SWUCheckin-3.1.0-win-x64-Portable.zip`，下载见 [v3.1.0](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.0)。完整 ZIP 内附来源信息、项目与第三方（含 Rust crate、Slint `Royalty-free 2.0`、ONNX Runtime `1.23.2` 与 `ddddocr 1.6.1`）许可与逐文件校验。旧版 `v2.4.1` 文件和许可要求按原发行说明保留。
+当前发行文件为 `SWUCheckin-3.1.1-win-x64-Portable.zip`，下载见 [v3.1.1](https://github.com/Maximora-byte/swu-checkin/releases/tag/v3.1.1)。完整 ZIP 内附来源信息、项目与第三方（含 Rust crate、Slint `Royalty-free 2.0`、ONNX Runtime `1.23.2` 与 `ddddocr 1.6.1`）许可与逐文件校验。旧版 `v2.4.1` 文件和许可要求按原发行说明保留。
 
 GitHub 自动生成的 `Source code (zip)` 是源码，不是免安装程序。安装程序 `*-Setup.exe`、Python wheel/sdist、Actions 外层 ZIP 与内部 `*-Portable.zip` 是不同文件。
 
@@ -52,7 +52,7 @@ DPAPI、显式保存、只读探测、正式签到确认和错误处理均沿用
 
 [Windows Rust 工作流](../.github/workflows/windows-desktop-rust.yml) 与仓库内的 [`scripts/windows/verify-rust-upgrade.ps1`](../scripts/windows/verify-rust-upgrade.ps1) 在**隔离临时环境**验收 Portable ZIP 与 Setup 包：隔离用户数据目录、移除开发环境、解压到含中文路径的目录、核对 `CompanyName=MatchAll`、逐文件校验 `SHA256SUMS.txt` 与 OCR 清单、运行 `--self-test` 真实加载 ORT 完成合成 OCR 自检并验证 CLI `--help`/`--version`/`status`，确保未向隔离用户目录写入任何残留文件。
 
-隔离沙箱检查不等同干净 Windows 10/11 实机验收；版本说明见 [v3.1.0](releases/v3.1.0.md)。
+隔离沙箱检查不等同干净 Windows 10/11 实机验收；版本说明见 [v3.1.1](releases/v3.1.1.md)。
 
 ## 待人工验收
 

@@ -3,13 +3,13 @@
 本文档说明 `Maximora-byte/swu-checkin` 从 Python 2.4.1 / Chaquopy / PyInstaller 基线向 Rust 工作区（[PR #104](https://github.com/Maximora-byte/swu-checkin/pull/104) 合入 `7640cdc` → 预发布 [`rust-v2.4.1-pre.1`](rust-v2.4.1-pre.1.md) → 生产切换 [`v3.0.0`](v3.0.0.md)）的架构依据、实测指标对照、兼容保证、四阶段切换路线、平台回滚方案与发布治理边界。
 
 > [!IMPORTANT]
-> **Phase C 默认切换已在 [`v3.0.0`](v3.0.0.md) 落地，Phase D Python 归档与纯 Rust 主线收口及纯协议钉钉扫码 / Cookie 兜底随 [`v3.1.0`](v3.1.0.md) 完成**：`.github/workflows/release.yml` 与 `.github/workflows/checkin.yml` 已全面采用原生 Rust 流水线，当前工作区版本为 **3.1.0**（Android **2.0.2 / versionCode=13**）。
+> **Phase C 默认切换已在 [`v3.0.0`](v3.0.0.md) 落地，Phase D Python 归档与纯 Rust 主线收口及纯协议钉钉扫码 / Cookie 兜底随 [`v3.1.0`](v3.1.0.md) 完成**：`.github/workflows/release.yml` 与 `.github/workflows/checkin.yml` 已全面采用原生 Rust 流水线，当前工作区版本为 **3.1.1**（Android **2.0.3 / versionCode=14**）。
 
 ---
 
 ## 1. Rust Workspace 架构总览
 
-根 `Cargo.toml` 统一管理 7 个成员 crate（`v3.0.0` 起切入主线，当前 `version = "3.1.0"`、`edition = "2024"`、`rust-version = "1.89"`、`[profile.release]` 启用 `opt-level = "z"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "unwind"`）：
+根 `Cargo.toml` 统一管理 7 个成员 crate（`v3.0.0` 起切入主线，当前 `version = "3.1.1"`、`edition = "2024"`、`rust-version = "1.89"`、`[profile.release]` 启用 `opt-level = "z"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "unwind"`）：
 
 | Crate | 职责 | 关键约束与隔离门禁 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@
 - **macOS 桌面预览**：
   - 沿用默认文件型钥匙串项（service `io.github.maximora-byte.swu-checkin.desktop-preview`，account `desktop-credentials-v1`），遇重复项只更新不先删后建；认证令牌仅驻留 `MemoryTokenStore`；`--scheduled` 固定退出码 `1`；“关于”弹窗内置 `AboutSlint` 组件（`LicenseRef-Slint-Royalty-free-2.0`）。
 - **Android 客户端**：
-  - 沿用正式包名 `io.github.maximorabyte.swucheckin`（`v3.0.0` 切至 `2.0.0 / code11`、`v3.0.1` 切至 `2.0.1 / code12`，当前 `v3.1.0` 为 `versionName = "2.0.2"`、`versionCode = 13`、`minSdk = 24`、`targetSdk = 36`），`SecureAccountStore`（AndroidKeyStore AES-256-GCM + AAD，位于 `noBackupFilesDir`）保持不变；同持久证书从 `1.1.4` / `2.0.0` / `2.0.1` 覆盖升级可直接解密既有保存账号。
+  - 沿用正式包名 `io.github.maximorabyte.swucheckin`（`v3.0.0` 切至 `2.0.0 / code11`、`v3.0.1` 切至 `2.0.1 / code12`，当前 `v3.1.1` 为 `versionName = "2.0.3"`、`versionCode = 14`、`minSdk = 24`、`targetSdk = 36`），`SecureAccountStore`（AndroidKeyStore AES-256-GCM + AAD，位于 `noBackupFilesDir`）保持不变；同持久证书从 `1.1.4` / `2.0.0` / `2.0.1` / `2.0.2` 覆盖升级可直接解密既有保存账号。
 
 ---
 
@@ -111,10 +111,10 @@
 ### Phase C：切换默认工作流与正式 Tag 发布（已在 `v3.0.0` 完成）
 
 - **默认切换动作**：
-  - [`.github/workflows/checkin.yml`](../../.github/workflows/checkin.yml) 已切换为下载并验证 `SHA256SUMS.txt` 后的 Rust Linux `with-ocr` CLI（当前默认 `v3.1.0`，保留 `workflow_dispatch` 与每日三时段 `schedule`）。
+  - [`.github/workflows/checkin.yml`](../../.github/workflows/checkin.yml) 已切换为下载并验证 `SHA256SUMS.txt` 后的 Rust Linux `with-ocr` CLI（当前默认 `v3.1.1`，保留 `workflow_dispatch` 与每日三时段 `schedule`）。
   - [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 已切换为调用 `rust-cli.yml`、`windows-desktop-rust.yml`、`macos-desktop-rust.yml`、`android-feasibility.yml` 并经 `stage_rust_assets.py`（29 文件暂存）生成正式 Draft Release。
-  - 工作区统一晋升至 `3.0.0`（Android `2.0.0 / versionCode=11`）并打上 `v3.0.0` tag；随后在 [`v3.0.1`](v3.0.1.md) 修复首次无缓存登录 `Set-Cookie: Expires` 清理问题（Android `2.0.1 / versionCode=12`），主生产服务器切换至 `v3.0.1`；当前 [`v3.1.0`](v3.1.0.md) 进一步合入纯协议钉钉扫码与浏览器 Cookie 应急兜底（Android `2.0.2 / versionCode=13`）。
-  - 全部文档与 [`docs/agent-deployment.md`](../agent-deployment.md)（AI Agent 一键部署协议）已同步刷新至 `v3.1.0`。
+  - 工作区统一晋升至 `3.0.0`（Android `2.0.0 / versionCode=11`）并打上 `v3.0.0` tag；随后在 [`v3.0.1`](v3.0.1.md) 修复首次无缓存登录 `Set-Cookie: Expires` 清理问题（Android `2.0.1 / versionCode=12`），主生产服务器切换至 `v3.0.1`；[`v3.1.0`](v3.1.0.md) 进一步合入纯协议钉钉扫码与浏览器 Cookie 应急兜底（Android `2.0.2 / versionCode=13`）；当前 [`v3.1.1`](v3.1.1.md) 适配 2026-12-10 起 `uaaap.swu.edu.cn` 直接 302 完成 CAS OAuth 回调链的新行为并更新 RustSec 依赖（Android `2.0.3 / versionCode=14`）。
+  - 全部文档与 [`docs/agent-deployment.md`](../agent-deployment.md)（AI Agent 一键部署协议）已同步刷新至 `v3.1.1`。
 
 ### Phase D：Python 归档与纯 Rust 主线收口（已完成，PR `#108`）
 

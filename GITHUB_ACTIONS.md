@@ -1,13 +1,13 @@
-# GitHub Actions 自动签到（`v3.1.0` Rust 原生版）
+# GitHub Actions 自动签到（`v3.1.1` Rust 原生版）
 
 GitHub Actions 适合没有长期在线主机的用户，但 scheduled workflow **不保证准点**。公共 runner 可能延迟数分钟到数十分钟；时间窗口严格时请使用 [Linux systemd 部署](DEPLOYMENT.md) 或 [Windows 桌面版](docs/windows-desktop.md)。也可参考 [AI Agent 辅助部署指南](docs/agent-deployment.md) 让 Agent 协助核对仓库配置。
 
-本指南适用于 [Maximora-byte/swu-checkin](https://github.com/Maximora-byte/swu-checkin) 的 [`.github/workflows/checkin.yml`](.github/workflows/checkin.yml)（**`v3.1.0`**）。它会在 `ubuntu-24.04` Runner 上自动下载经过双重 `SHA-256` 校验的 Linux `x86_64` Rust CLI（默认 `with-ocr`），**无需在 Runner 中安装 Python、`uv` 或 pip 依赖**。它执行正式签到，请勿把真实凭据写进 YAML。
+本指南适用于 [Maximora-byte/swu-checkin](https://github.com/Maximora-byte/swu-checkin) 的 [`.github/workflows/checkin.yml`](.github/workflows/checkin.yml)（**`v3.1.1`**）。它会在 `ubuntu-24.04` Runner 上自动下载经过双重 `SHA-256` 校验的 Linux `x86_64` Rust CLI（默认 `with-ocr`），**无需在 Runner 中安装 Python、`uv` 或 pip 依赖**。它执行正式签到，请勿把真实凭据写进 YAML。
 
 ## 工作方式
 
 - 每天北京时间 21:10、21:29、21:45 各触发一次（UTC `13:10`、`13:29`、`13:45`）；
-- 支持 `workflow_dispatch` 手动触发（可选指定 `release_tag` 默认 `v3.1.0`，与 `variant` 默认 `with-ocr` / 可选 `no-ocr`）；
+- 支持 `workflow_dispatch` 手动触发（可选指定 `release_tag` 默认 `v3.1.1`，与 `variant` 默认 `with-ocr` / 可选 `no-ocr`）；
 - 单个 workflow 可通过 matrix 并行处理多个账号；
 - 下载来源默认为 `Maximora-byte/swu-checkin`（可通过仓库变量 `SWU_RUST_CLI_REPO` / `SWU_RUST_CLI_TAG` 覆盖），下载后校验外层与解压内层全量 `SHA256SUMS.txt`；
 - Rust CLI 执行 `swu-checkin run --json` 输出 schema v1 JSON，由自带 `swu-checkin actions-result` 严格校验后才判断成功；
@@ -44,7 +44,7 @@ workflow 的配置检查接受以下三种组合：
 
 ## 3. 首次手动验证
 
-在 **Actions → 自动签到 → Run workflow** 手动运行一次（`release_tag: v3.1.0`，`variant: with-ocr`）。打开对应账号 job，确认：
+在 **Actions → 自动签到 → Run workflow** 手动运行一次（`release_tag: v3.1.1`，`variant: with-ocr`）。打开对应账号 job，确认：
 
 - `下载并校验 Rust CLI 发行包` 外层与内层 `SHA256SUMS.txt` 全项通过；
 - 最终输出有效 schema v1 JSON，状态码和 CLI exit code 一致；
