@@ -18,11 +18,12 @@ use crate::identity::{choose_identity_code, identity_selection_data};
 use crate::oauth_flow::{
     AuthRedirectTarget, CAS_LOGIN_ENTRY_URL, OAuthDiscoveryDetail, OAuthDiscoveryError, OAuthFlow,
     TRUSTED_SWU_HOSTS, build_cas_callback_url, build_idm_authorize_url, build_login_form_data,
-    describe_auth_response, discover_federated_cas_login_url, extract_ticket_from_url,
+    describe_auth_response, discover_federated_cas_login_url,
+    extract_cas_authorize_ticket_from_url, extract_office_ticket_from_url, extract_ticket_from_url,
     parse_login_form, resolve_auth_chain_hop, resolve_legacy_idm_login_redirect,
     resolve_trusted_redirect, validate_cas_callback_response, validate_cas_login_url,
-    validate_idm_login_response, validate_idm_login_url, validate_oauth_authorize_url,
-    validate_trusted_swu_url,
+    validate_cas_oauth_callback_hop, validate_idm_login_response, validate_idm_login_url,
+    validate_oauth_authorize_url, validate_trusted_swu_url,
 };
 
 pub const TOKEN_EXCHANGE_URL: &str =
@@ -30,6 +31,7 @@ pub const TOKEN_EXCHANGE_URL: &str =
 pub const AUTH_USER_AGENT: &str = concat!("swu-checkin/", env!("CARGO_PKG_VERSION"));
 pub const MAX_CAPTCHA_BYTES: usize = 1024 * 1024;
 pub const MAX_AUTH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_AUTH_REDIRECTS: usize = 12;
 
 const CREDENTIAL_REJECTION_MARKERS: &[&str] =
     &["用户名或密码", "账号或密码", "用户名密码错误", "密码错误"];
@@ -790,14 +792,24 @@ fn discover_login_flow(session: &mut dyn AuthHttpSession) -> Result<OAuthFlow, A
     Err(AuthError::from(AuthFailureReason::OAuthFlowChanged))
 }
 
+struct FollowedAuthResponse {
+    response: AuthHttpResponse,
+    cas_callback_completed: bool,
+}
+
 fn follow_trusted_auth_redirects(
     session: &mut dyn AuthHttpSession,
     mut response: AuthHttpResponse,
     max_redirects: usize,
-) -> Result<AuthHttpResponse, AuthError> {
+    expected_oauth_state: Option<&str>,
+) -> Result<FollowedAuthResponse, AuthError> {
+    let mut cas_callback_completed = false;
     for _ in 0..max_redirects {
         if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
-            return Ok(response);
+            return Ok(FollowedAuthResponse {
+                response,
+                cas_callback_completed,
+            });
         }
         match resolve_auth_chain_hop(&response.url, response.status, response.location.as_deref())
             .map_err(|e| AuthError::from(e.reason))?
@@ -812,6 +824,12 @@ fn follow_trusted_auth_redirects(
                 }
             }
             AuthRedirectTarget::Url(target) => {
+                if let Some(expected_state) = expected_oauth_state
+                    && validate_cas_oauth_callback_hop(&target, expected_state)
+                        .map_err(|e| AuthError::from(e.reason))?
+                {
+                    cas_callback_completed = true;
+                }
                 response = session_get(session, &target, MAX_AUTH_RESPONSE_BYTES)?;
             }
         }
@@ -937,24 +955,31 @@ pub fn authenticate_token_with_session(
         des_encrypt_pair(username, password, &flow.code_random);
 
     // Steps 3-4: Fetch captcha and submit login form; retry only on explicit server captcha reject.
-    let mut final_login_response: Option<AuthHttpResponse> = None;
+    let mut final_login_response: Option<FollowedAuthResponse> = None;
     for attempt in 1..=max_login_attempts {
         let code = solve_captcha(session, &flow.captcha_url, captcha, &mut sleep)?;
         debug_auth_log("验证码已识别");
         let form_data =
             build_login_form_data(&flow, &encrypted_username, &encrypted_password, &code);
         let resp = session_post(session, &flow.form_action, form_data)?;
-        let resp = follow_trusted_auth_redirects(session, resp, 8)?;
+        let followed =
+            follow_trusted_auth_redirects(session, resp, MAX_AUTH_REDIRECTS, Some(&flow.state))?;
         debug_auth_log(&format!(
             "登录提交响应: {}",
-            describe_auth_response(resp.status, &resp.url)
+            describe_auth_response(followed.response.status, &followed.response.url)
         ));
-        validate_idm_login_response(resp.status, &resp.url)
+        if followed.cas_callback_completed {
+            validate_cas_callback_response(followed.response.status, &followed.response.url)
+                .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+            final_login_response = Some(followed);
+            break;
+        }
+        validate_idm_login_response(followed.response.status, &followed.response.url)
             .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
-        let body_text = String::from_utf8_lossy(&resp.body);
+        let body_text = String::from_utf8_lossy(&followed.response.body);
         match validate_login_result_text(&body_text) {
             Ok(()) => {
-                final_login_response = Some(resp);
+                final_login_response = Some(followed);
                 break;
             }
             Err(err)
@@ -968,44 +993,75 @@ pub fn authenticate_token_with_session(
         }
     }
 
-    let response =
+    let mut followed =
         final_login_response.ok_or_else(|| AuthError::from(AuthFailureReason::CaptchaFailed))?;
 
-    // Step 5: Handle optional multi-identity selection page.
-    let response = submit_identity_selection_if_needed(
-        session,
-        response,
-        &flow.form_action,
-        flow.goto_value(),
-    )?;
-    let response = follow_trusted_auth_redirects(session, response, 8)?;
-    debug_auth_log(&format!(
-        "身份选择响应: {}",
-        describe_auth_response(response.status, &response.url)
-    ));
-    validate_idm_login_response(response.status, &response.url)
+    // Step 5: Handle optional multi-identity selection page when CAS callback has not yet completed.
+    if !followed.cas_callback_completed {
+        let response = submit_identity_selection_if_needed(
+            session,
+            followed.response,
+            &flow.form_action,
+            flow.goto_value(),
+        )?;
+        followed = follow_trusted_auth_redirects(
+            session,
+            response,
+            MAX_AUTH_REDIRECTS,
+            Some(&flow.state),
+        )?;
+        debug_auth_log(&format!(
+            "身份选择响应: {}",
+            describe_auth_response(followed.response.status, &followed.response.url)
+        ));
+        if followed.cas_callback_completed {
+            validate_cas_callback_response(followed.response.status, &followed.response.url)
+                .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+        } else {
+            validate_idm_login_response(followed.response.status, &followed.response.url)
+                .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
+        }
+    }
+
+    // Steps 6-7b: Obtain final of.swu.edu.cn token ticket, either directly from the completed
+    // server redirect chain (2026-12-10+) or via legacy 412 ticket transform + manual callback.
+    let token_st = if followed.cas_callback_completed {
+        debug_auth_log("已在重定向链中完成 CAS callback，直接换取令牌");
+        extract_office_ticket_from_url(&followed.response.url)
+            .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?
+    } else {
+        // Step 6: Extract and transform CAS ticket.
+        let ticket_st = extract_cas_authorize_ticket_from_url(&followed.response.url)
+            .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
+        let ticket_cd = transform_ticket(&ticket_st);
+
+        // Step 7a: Visit discovered CAS callback URL.
+        let callback_url =
+            build_cas_callback_url(&flow, &ticket_cd).map_err(|e| AuthError::from(e.reason))?;
+        let response = session_get(session, &callback_url, MAX_AUTH_RESPONSE_BYTES)?;
+        let callback_followed = follow_trusted_auth_redirects(
+            session,
+            response,
+            MAX_AUTH_REDIRECTS,
+            Some(&flow.state),
+        )?;
+        debug_auth_log(&format!(
+            "CAS callback 响应: {}",
+            describe_auth_response(
+                callback_followed.response.status,
+                &callback_followed.response.url,
+            )
+        ));
+        validate_cas_callback_response(
+            callback_followed.response.status,
+            &callback_followed.response.url,
+        )
         .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
 
-    // Step 6: Extract and transform CAS ticket.
-    let ticket_st = extract_ticket_from_url(&response.url)
-        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
-    let ticket_cd = transform_ticket(&ticket_st);
-
-    // Step 7a: Visit discovered CAS callback URL.
-    let callback_url =
-        build_cas_callback_url(&flow, &ticket_cd).map_err(|e| AuthError::from(e.reason))?;
-    let response = session_get(session, &callback_url, MAX_AUTH_RESPONSE_BYTES)?;
-    let response = follow_trusted_auth_redirects(session, response, 8)?;
-    debug_auth_log(&format!(
-        "CAS callback 响应: {}",
-        describe_auth_response(response.status, &response.url)
-    ));
-    validate_cas_callback_response(response.status, &response.url)
-        .map_err(|_| AuthError::from(AuthFailureReason::NetworkError))?;
-
-    // Step 7b: Extract final token ticket.
-    let token_st = extract_ticket_from_url(&response.url)
-        .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?;
+        // Step 7b: Extract final token ticket.
+        extract_office_ticket_from_url(&callback_followed.response.url)
+            .ok_or_else(|| AuthError::from(AuthFailureReason::TicketFailed))?
+    };
 
     // Step 7c: Exchange ticket for fighter-auth-token.
     exchange_st_for_token(session, &token_st)
