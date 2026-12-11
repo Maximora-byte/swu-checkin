@@ -1,6 +1,6 @@
 # CLI 与状态码参考
 
-本文描述 MatchAll 维护的 **3.1.0** Rust 原生 CLI（沿用 `v2.4.1` 契约并新增 `qr-login` / `import-cookie`），CLI 状态码与 JSON schema v1 沿用。下载和版本范围见 [v3.1.0](releases/v3.1.0.md)。图形应用另见 [Windows 桌面](windows-desktop.md)、[macOS 预览](macos-desktop.md)和 [Android](android-client.md)，它们不提供同一套 CLI 参数。部署时使用同一 tag 的代码与发行包。
+本文描述 MatchAll 维护的 **3.1.1** Rust 原生 CLI（沿用 `v2.4.1` 契约并包含 `qr-login` / `import-cookie`），CLI 状态码与 JSON schema v1 沿用。下载和版本范围见 [v3.1.1](releases/v3.1.1.md)。图形应用另见 [Windows 桌面](windows-desktop.md)、[macOS 预览](macos-desktop.md)和 [Android](android-client.md)，它们不提供同一套 CLI 参数。部署时使用同一 tag 的代码与发行包。
 
 ## 命令
 

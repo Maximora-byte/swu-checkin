@@ -66,7 +66,7 @@ uv lock --check
 
 普通 CI 由 `changes` 选择检查范围：通常执行 `linux-quality`、`windows-quality` 与 `rust-quality`；仅可信 ImgBot 对指定预览 PNG 的原地修改走 `preview-quality`，由 `quality` 按所选路径汇总。普通 Markdown 修改仍走完整三组检查；另有 actionlint、systemd 单元校验、Unix DAC 权限测试、Windows PowerShell/Android 签名保管校验、Rust workspace/clippy/cargo-deny/MSRV 与边界检查。原生工作流只保留手动运行与 `workflow_call(ref)`；PR 的路径过滤由 `release.yml` 统一负责，再按精确同一 SHA 调用 Linux CLI、Windows、macOS 和 Android，避免重复构建，并审核实际安装包及许可来源。它们仍不属于普通 `quality` 的依赖；是否触发以各 workflow 的实际路径规则为准。PR 预检不发布且不接触发行签名秘密。请勿删除或跳过安全测试，也不要把未执行的平台检查记作通过。
 
-当前源码的 Rust 工作区（CLI/Windows/macOS）版本为 **3.1.0**，Android 为 **2.0.2 / versionCode=13**；实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本准备与草稿不等于已公开。末代 Python 实现已归档在分支 `archive/python-v2.4.1` 与标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。[v3.1.0 发行说明](docs/releases/v3.1.0.md)记录最新下载、升级和平台限制；[v2.1.0 说明](docs/releases/v2.1.0.md)与 [发布准备](docs/releases/release-readiness.md)仅保留当时的历史证据。三段数字版本配合 GitHub Pre-release 属性使用，不能直接改为 `2.1.0rc1` 后假设 Windows 安装器仍接受。版本、锁文件、内嵌许可证或签名变化均须审核变化后的实际包。已发布 tag 和资产不可用不同代码重新打包覆盖。
+当前源码的 Rust 工作区（CLI/Windows/macOS）版本为 **3.1.1**，Android 为 **2.0.3 / versionCode=14**；实际最新公开版以 [Latest Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 为准，版本准备与草稿不等于已公开。末代 Python 实现已归档在分支 `archive/python-v2.4.1` 与标签 [`v2.4.1`](https://github.com/Maximora-byte/swu-checkin/releases/tag/v2.4.1)。[v3.1.1 发行说明](docs/releases/v3.1.1.md)记录最新下载、升级和平台限制；[v2.1.0 说明](docs/releases/v2.1.0.md)与 [发布准备](docs/releases/release-readiness.md)仅保留当时的历史证据。三段数字版本配合 GitHub Pre-release 属性使用，不能直接改为 `2.1.0rc1` 后假设 Windows 安装器仍接受。版本、锁文件、内嵌许可证或签名变化均须审核变化后的实际包。已发布 tag 和资产不可用不同代码重新打包覆盖。
 
 ## 行为准则
 

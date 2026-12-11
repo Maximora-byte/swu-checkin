@@ -1,4 +1,4 @@
-# 快速上手（`v3.1.0`）
+# 快速上手（`v3.1.1`）
 
 自 `v3.0.0` 起，命令行推荐直接使用 **[Releases](https://github.com/Maximora-byte/swu-checkin/releases/latest)** 发布的独立 Rust 原生二进制，无需在本机安装 Python、`uv` 或 `ddddocr`。
 
@@ -11,17 +11,17 @@
 
 ### 方式 A（推荐）：下载官方 Rust 原生 CLI 发行包
 
-从 [v3.1.0 Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 下载与系统架构匹配的压缩包及 `SHA256SUMS.txt`：
+从 [v3.1.1 Release](https://github.com/Maximora-byte/swu-checkin/releases/latest) 下载与系统架构匹配的压缩包及 `SHA256SUMS.txt`：
 
-- Linux `x86_64` / `aarch64`：`swu-checkin-3.1.0-linux-<arch>-with-ocr.tar.gz`（含本地验证码识别与 `libonnxruntime.so`，`≤ 25 MiB`）或 `no-ocr.tar.gz`（`≤ 6 MiB`）；
-- macOS 15：`swu-checkin-3.1.0-macos15-{arm64,x86_64}.tar.gz`；
+- Linux `x86_64` / `aarch64`：`swu-checkin-3.1.1-linux-<arch>-with-ocr.tar.gz`（含本地验证码识别与 `libonnxruntime.so`，`≤ 25 MiB`）或 `no-ocr.tar.gz`（`≤ 6 MiB`）；
+- macOS 15：`swu-checkin-3.1.1-macos15-{arm64,x86_64}.tar.gz`；
 - Windows x64：下载桌面包或便携包后，直接使用安装目录下的 `swu-checkin.exe`。
 
 以 Linux / macOS 为例，核对哈希后解压运行：
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-mkdir -p ./swu-cli && tar -xzf swu-checkin-3.1.0-linux-x86_64-with-ocr.tar.gz -C ./swu-cli
+mkdir -p ./swu-cli && tar -xzf swu-checkin-3.1.1-linux-x86_64-with-ocr.tar.gz -C ./swu-cli
 (cd ./swu-cli && sha256sum -c SHA256SUMS.txt)
 ./swu-cli/bin/swu-checkin --version
 ```
@@ -31,7 +31,7 @@ mkdir -p ./swu-cli && tar -xzf swu-checkin-3.1.0-linux-x86_64-with-ocr.tar.gz -C
 ```bash
 git clone https://github.com/Maximora-byte/swu-checkin.git
 cd swu-checkin
-git checkout v3.1.0
+git checkout v3.1.1
 
 # 运行 Rust 原生 CLI（若未内置 OCR，可配合 SWU_OCR_DIR 与 ORT_DYLIB_PATH）
 cargo run --locked -p swu-cli -- --help

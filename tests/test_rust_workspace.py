@@ -14,7 +14,7 @@ def test_workspace_build_contract():
     pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     assert workspace["package"]["rust-version"] == "1.89"
     assert workspace["package"]["edition"] == "2024"
-    assert workspace["package"]["version"] == pyproject["project"]["version"] == "3.1.0"
+    assert workspace["package"]["version"] == pyproject["project"]["version"] == "3.1.1"
     assert manifest["profile"]["release"] == {
         "opt-level": "z",
         "lto": "thin",

@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.maximorabyte.swucheckin"
         minSdk = 24
         targetSdk = 36
-        versionCode = 13
-        versionName = "2.0.2"
+        versionCode = 14
+        versionName = "2.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
